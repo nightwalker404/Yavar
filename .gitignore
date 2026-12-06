@@ -1,2 +1,33 @@
 .agent/
 .codegraph/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Data & backups (never commit real user data)
+data/
+backups/
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+*.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db
