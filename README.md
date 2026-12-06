@@ -4,7 +4,7 @@
 
 ## Stack
 
-- **Backend:** Python 3.11+, FastAPI, SQLite, SQLAlchemy + Alembic, Ruff, Pytest
+- **Backend:** Python 3.11+, FastAPI, SQLite (WAL + foreign keys), SQLAlchemy + Alembic, Argon2, Ruff, Pytest
 - **Frontend:** Node 20+, React, TypeScript, Vite, ESLint, Prettier, Vitest
 - **Local-only:** bundled fonts and dependencies, no external CDNs
 
@@ -12,7 +12,7 @@
 
 ```text
 yavar/
-  backend/    # FastAPI app, tests, requirements.txt, pyproject.toml
+  backend/    # FastAPI app, Alembic migrations, tests, requirements.txt, pyproject.toml
   frontend/   # React + Vite + TypeScript app
   data/       # SQLite database (gitignored)
   backups/    # Nightly DB backups (gitignored)
@@ -36,10 +36,24 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+alembic upgrade head
+python -m app.create_user --username ali
 uvicorn app.main:app --reload --port 8000
 ```
 
 Health check: `GET http://127.0.0.1:8000/health`
+
+Login test with `curl` (write requests require `X-Requested-With` and JSON):
+
+```bash
+curl -i -c cookies.txt \
+  -H "Content-Type: application/json" \
+  -H "X-Requested-With: curl" \
+  -d '{"username":"ali","password":"your-password"}' \
+  http://127.0.0.1:8000/auth/login
+
+curl -i -b cookies.txt http://127.0.0.1:8000/auth/me
+```
 
 Lint & test:
 
