@@ -1,31 +1,62 @@
-import os
-from pathlib import Path
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
-from dotenv import load_dotenv
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-ROOT_DIR = Path(__file__).resolve().parents[2]
-load_dotenv(ROOT_DIR / ".env")
+from app.auth.csrf import enforce_csrf_and_json
+from app.config import get_settings
+from app.routes.auth import router as auth_router
 
 
-def _get_cors_origins() -> list[str]:
-    raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+def _build_api_router() -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/health", tags=["health"])
+    def health() -> dict[str, str]:
+        """Return service health status."""
+        return {"status": "ok"}
+
+    router.include_router(auth_router)
+    return router
 
 
-app = FastAPI(title="Yavar API", version="0.1.0")
+def _mount_frontend(app: FastAPI) -> None:
+    settings = get_settings()
+    dist_dir = settings.frontend_dist_dir.resolve()
+    if not settings.is_production or not dist_dir.is_dir():
+        return
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_get_cors_origins(),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    index_file = dist_dir / "index.html"
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> FileResponse:
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        if full_path:
+            candidate = (dist_dir / full_path).resolve()
+            if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                return FileResponse(candidate)
+
+        if index_file.is_file():
+            return FileResponse(index_file)
+        raise HTTPException(status_code=404, detail="Frontend build not found")
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    """Return service health status."""
-    return {"status": "ok"}
+def create_app() -> FastAPI:
+    """Create and configure the FastAPI application."""
+    application = FastAPI(title="Yavar API", version="0.1.0")
+    application.middleware("http")(enforce_csrf_and_json)
+
+    api_router = _build_api_router()
+    application.include_router(api_router)
+    application.include_router(api_router, prefix="/api", include_in_schema=False)
+
+    _mount_frontend(application)
+    return application
+
+
+app = create_app()
