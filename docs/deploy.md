@@ -1,63 +1,78 @@
-# Production Deployment & Backup Recovery
+# Production Deployment, Migration & Backup Recovery
 
-## 1. Server Setup (`/opt/yavar`)
+## 1. Docker Compose Stack (PostgreSQL 16 + FastAPI + Nginx Gateway)
 
-1. Copy the repository to `/opt/yavar` and create `.env`:
+1. Copy `.env.example` to `.env` and set strong secrets (`SECRET_KEY`, `POSTGRES_PASSWORD`):
 
 ```bash
 cp .env.example .env
 ```
 
-Set `APP_ENV=production`, a strong `SECRET_KEY`, and `DATABASE_URL=sqlite:////opt/yavar/data/yavar.db` in `/opt/yavar/.env`.
-
-2. Build the frontend (bundles Vazirmatn, Recharts, React, and PWA shell locally with zero external requests):
+2. Optional (recommended in regions with unreliable Docker Hub access): mirror base images once to a local or mirror registry:
 
 ```bash
-cd /opt/yavar/frontend
-npm ci
-npm run build
+./deploy/mirror-images.sh localhost:5000
+# then set REGISTRY_PREFIX=localhost:5000/ in .env
 ```
 
-3. Set up the backend, migrate SQLite, and create your user:
+3. Build and start the stack (`db`, `app`, `proxy`):
 
 ```bash
-cd /opt/yavar/backend
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/alembic upgrade head
-.venv/bin/python -m app.create_user --username ali
+docker compose up -d --build
 ```
 
-## 2. Systemd Service & Nightly Backups
+4. Create your user account:
 
 ```bash
-sudo cp deploy/yavar.service /etc/systemd/system/
+docker compose exec app python -m app.create_user --username ali
+```
+
+Check health and readiness:
+
+- Liveness: `GET /healthz`
+- Readiness (PostgreSQL check): `GET /readyz`
+
+All application logs are emitted as single-line JSON with `request_id` (`X-Request-ID`).
+
+## 2. Migrating Existing SQLite Data to PostgreSQL 16
+
+If you have an existing `data/yavar.db` from earlier phases:
+
+1. Ensure PostgreSQL schema is migrated (`alembic upgrade head`).
+2. Run the one-off migration script (reads SQLite read-only and leaves `data/yavar.db` untouched):
+
+```bash
+cd backend
+.venv/bin/python -m app.migrate_sqlite_to_pg --sqlite ../data/yavar.db
+```
+
+The script verifies equal row counts for every table and equal total Rial for `income` and `expense` (active and deleted), and resets PostgreSQL serial sequences. Keep `data/yavar.db` untouched until you have verified the app.
+
+## 3. Nightly `pg_dump` Backups & Clean Restore
+
+Create a backup manually (keeps the latest 14 `.dump` files in `backups/`):
+
+```bash
+chmod +x deploy/pg-backup.sh deploy/pg-restore.sh
+./deploy/pg-backup.sh
+```
+
+Schedule nightly via systemd timer (`deploy/yavar-backup.service` + `deploy/yavar-backup.timer`):
+
+```bash
 sudo cp deploy/yavar-backup.service deploy/yavar-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now yavar.service yavar-backup.timer
+sudo systemctl enable --now yavar-backup.timer
 ```
 
-One `uvicorn` process serves both the API and `frontend/dist` on `127.0.0.1:8000`.
-
-## 3. Reverse Proxy with HTTPS
-
-Use either `deploy/Caddyfile` (automatic Let's Encrypt HTTPS) or `deploy/nginx.conf` (with Certbot). Because `APP_ENV=production`, session cookies automatically use `Secure`, `HttpOnly`, and `SameSite=Lax`, enabling PWA installability on phones over HTTPS.
-
-## 4. Backup & Restore on a Fresh Machine
-
-Create a manual backup anytime (keeps the latest 14 backups in `backups/`):
+Restore onto a clean machine / clean database:
 
 ```bash
-cd /opt/yavar/backend
-.venv/bin/python -m app.backup create --keep 14
+docker compose up -d db
+./deploy/pg-restore.sh backups/yavar-pg-YYYYMMDD-HHMMSS.dump
+docker compose up -d app proxy
 ```
 
-To restore on a fresh machine:
+## 4. HTTPS Reverse Proxy
 
-```bash
-# On the fresh machine (with service stopped)
-cd /opt/yavar/backend
-.venv/bin/python -m app.backup restore /path/to/yavar-YYYYMMDD-HHMMSS.db --force
-.venv/bin/alembic upgrade head
-sudo systemctl start yavar.service
-```
+Put TLS termination in front of the Nginx gateway (`deploy/Caddyfile` or `deploy/nginx.conf` with Let's Encrypt). When `APP_ENV=production`, session cookies use `Secure`, `HttpOnly`, and `SameSite=Lax`.

@@ -1,10 +1,8 @@
 [Unit]
-Description=Nightly SQLite backup for Yavar
+Description=Nightly PostgreSQL pg_dump backup for Yavar
 
 [Service]
 Type=oneshot
-User=yavar
-Group=yavar
-WorkingDirectory=/opt/yavar/backend
+WorkingDirectory=/opt/yavar
 EnvironmentFile=/opt/yavar/.env
-ExecStart=/opt/yavar/backend/.venv/bin/python -m app.backup create --keep 14 --backup-dir /opt/yavar/backups
+ExecStart=/opt/yavar/deploy/pg-backup.sh
