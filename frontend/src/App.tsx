@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CurrencySwitcher } from "./components/CurrencySwitcher";
 import { LoginForm } from "./components/LoginForm";
 import {
   ApiError,
@@ -250,20 +251,19 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
-              aria-label="واحد نمایش"
-              value={requestedCurrency}
-              onChange={(e) => selectDisplayCurrency(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:border-blue-600 focus:outline-none"
-            >
-              <option value="TOMAN">تومان</option>
-              <option value="IRR">ریال</option>
-              {currencyOptions.map((code) => (
-                <option key={code} value={code}>
-                  {code}
-                </option>
-              ))}
-            </select>
+            <CurrencySwitcher
+              requestedCurrency={requestedCurrency}
+              effectiveCurrency={displayCurrency.effectiveCurrency}
+              currencyOptions={currencyOptions}
+              rates={ratesQuery.data?.items ?? []}
+              isSyncing={syncRatesMutation.isPending}
+              hasWarning={
+                displayCurrency.isFallbackMissingRate ||
+                displayCurrency.isStaleRate
+              }
+              onSelectCurrency={selectDisplayCurrency}
+              onManageRates={() => switchTab("rates")}
+            />
 
             <button
               type="button"

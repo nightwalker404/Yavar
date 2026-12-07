@@ -145,11 +145,12 @@ describe("App", () => {
 
     renderApp();
 
-    const currencySelect = await screen.findByLabelText("واحد نمایش");
-    expect(currencySelect).toHaveValue("TOMAN");
+    const currencyBtn = await screen.findByLabelText("واحد نمایش");
+    expect(currencyBtn).toHaveTextContent("تومان");
 
     // Stale USD rate triggers warning + historical-rate note
-    fireEvent.change(currencySelect, { target: { value: "USD" } });
+    fireEvent.click(currencyBtn);
+    fireEvent.click(screen.getByRole("option", { name: /دلار آمریکا/ }));
     expect(
       await screen.findByText(/نرخ USD بیش از ۷ روز پیش/)
     ).toBeInTheDocument();
@@ -158,7 +159,8 @@ describe("App", () => {
     ).toBeInTheDocument();
 
     // Missing EUR rate falls back to TOMAN with message
-    fireEvent.change(currencySelect, { target: { value: "EUR" } });
+    fireEvent.click(screen.getByLabelText("واحد نمایش"));
+    fireEvent.click(screen.getByRole("option", { name: /یورو/ }));
     expect(
       await screen.findByText(/نرخ تبدیل برای EUR ثبت نشده است/)
     ).toBeInTheDocument();
@@ -173,7 +175,9 @@ describe("App", () => {
     expect(await screen.findByText("مجموع مانده بدهی‌ها")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "نرخ ارز" }));
-    expect(await screen.findByText("نرخ‌های تبدیل دستی")).toBeInTheDocument();
+    expect(
+      await screen.findByText("پایش نرخ لحظه‌ای ارزها")
+    ).toBeInTheDocument();
   });
 
   it("auto-fetches missing currency rate from API when switching currency", async () => {
@@ -273,8 +277,9 @@ describe("App", () => {
 
     renderApp();
 
-    const currencySelect = await screen.findByLabelText("واحد نمایش");
-    fireEvent.change(currencySelect, { target: { value: "USD" } });
+    const currencyBtn = await screen.findByLabelText("واحد نمایش");
+    fireEvent.click(currencyBtn);
+    fireEvent.click(screen.getByRole("option", { name: /دلار آمریکا/ }));
 
     expect(
       await screen.findByText(/نمایش به USD \(مبالغ تاریخی با نرخ فعلی تبدیل/)

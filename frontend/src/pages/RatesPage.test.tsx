@@ -72,6 +72,7 @@ describe("RatesPage", () => {
       </QueryClientProvider>
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "تنظیم دستی USD" }));
     const usdInput = screen.getByLabelText("نرخ USD به ریال");
     fireEvent.change(usdInput, { target: { value: "700000" } });
     fireEvent.submit(usdInput.closest("form")!);
@@ -89,6 +90,7 @@ describe("RatesPage", () => {
       });
     });
 
+    fireEvent.click(screen.getByRole("button", { name: "افزودن ارز دلخواه" }));
     fireEvent.change(screen.getByLabelText("کد ارز دلخواه"), {
       target: { value: "kwd" },
     });
@@ -163,13 +165,29 @@ describe("RatesPage", () => {
     render(
       <QueryClientProvider client={client}>
         <RatesPage
-          ratesData={ratesData}
+          ratesData={{
+            ...ratesData,
+            items: [
+              {
+                id: 1,
+                currency_code: "USD",
+                rial_per_unit_x10000: 30_000_000_000,
+                source: "market_ir",
+                updated_at: "2026-12-07T00:00:00Z",
+                is_stale: false,
+              },
+            ],
+          }}
           isLoading={false}
           activeCurrency="TOMAN"
           onSelectDisplayCurrency={vi.fn()}
         />
       </QueryClientProvider>
     );
+
+    // Live monitor window + quick converter show synced Toman value
+    expect(screen.getByText("۳۰۰٬۰۰۰ تومان")).toBeInTheDocument();
+    expect(screen.getByText("۳۰٬۰۰۰٬۰۰۰ تومان")).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: "دریافت خودکار نرخ‌ها" })

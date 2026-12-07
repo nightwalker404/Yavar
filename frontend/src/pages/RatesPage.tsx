@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   deleteRate,
@@ -8,13 +8,16 @@ import {
 } from "../lib/api";
 import { formatJalaliDate } from "../lib/jalali";
 import {
+  formatDisplayAmount,
   formatMoney,
+  getCurrencyMeta,
   parseRateToX10000,
   RATE_SCALE,
   rateX10000ToInputString,
+  type ActiveDisplayCurrency,
   type ExchangeRateItem,
 } from "../lib/money";
-import { toPersianDigits } from "../lib/normalize";
+import { normalizeDigits, toPersianDigits } from "../lib/normalize";
 
 interface RatesPageProps {
   ratesData: RatesListResponse | undefined;
@@ -24,23 +27,18 @@ interface RatesPageProps {
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  market_ir: "بازار آزاد ایران (تتر والکس + نرخ جهانی)",
+  market_ir: "بازار آزاد ایران (والکس + جهانی)",
   er_api: "نرخ بین‌المللی (ExchangeRate API)",
-  manual: "دستی",
-};
-const CURRENCY_LABELS: Record<string, string> = {
-  USD: "دلار آمریکا",
-  EUR: "یورو",
-  GBP: "پوند بریتانیا",
-  AED: "درهم امارات",
-  TRY: "لیر ترکیه",
-  CAD: "دلار کانادا",
-  CNY: "یوان چین",
-  JPY: "ین ژاپن",
-  KWD: "دینار کویت",
+  manual: "تنظیم دستی",
 };
 
-function RateRow({
+const SOURCE_SHORT_LABELS: Record<string, string> = {
+  market_ir: "بازار آزاد",
+  er_api: "API جهانی",
+  manual: "دستی",
+};
+
+function RateMonitorCard({
   code,
   rate,
   isSelected,
@@ -52,6 +50,8 @@ function RateRow({
   onUseCurrency: (code: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const meta = getCurrencyMeta(code);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() =>
     rate ? rateX10000ToInputString(rate.rial_per_unit_x10000) : ""
   );
@@ -59,10 +59,10 @@ function RateRow({
 
   const saveMutation = useMutation({
     mutationFn: (scaled: number) => upsertRate(code, scaled, "manual"),
-    onSuccess: (saved) => {
-      setDraft(rateX10000ToInputString(saved.rial_per_unit_x10000));
+    onSuccess: () => {
       setError(null);
-      queryClient.invalidateQueries({ queryKey: ["rates"] });
+      setEditing(false);
+      void queryClient.invalidateQueries({ queryKey: ["rates"] });
     },
     onError: (err) => {
       setError(err instanceof Error ? err.message : "خطا در ذخیره نرخ");
@@ -74,15 +74,22 @@ function RateRow({
     onSuccess: () => {
       setDraft("");
       setError(null);
-      queryClient.invalidateQueries({ queryKey: ["rates"] });
+      setEditing(false);
+      void queryClient.invalidateQueries({ queryKey: ["rates"] });
+    },
+    onError: (err) => {
+      setError(err instanceof Error ? err.message : "خطا در حذف نرخ");
     },
   });
 
+  const headlineRial = rate
+    ? Math.round(rate.rial_per_unit_x10000 / RATE_SCALE)
+    : null;
+
   let previewRial: number | null = null;
-  if (draft.trim()) {
+  if (editing && draft.trim()) {
     try {
-      const scaled = parseRateToX10000(draft);
-      previewRial = Math.round(scaled / RATE_SCALE);
+      previewRial = Math.round(parseRateToX10000(draft) / RATE_SCALE);
     } catch {
       previewRial = null;
     }
@@ -93,54 +100,104 @@ function RateRow({
     try {
       const scaled = parseRateToX10000(draft);
       saveMutation.mutate(scaled);
-    } catch {
-      setError("نرخ معتبر (بزرگ‌تر از صفر، حداکثر ۴ رقم اعشار) وارد کنید.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "نرخ نامعتبر است");
     }
   }
 
+  function openEditor() {
+    setDraft(rate ? rateX10000ToInputString(rate.rial_per_unit_x10000) : "");
+    setError(null);
+    setEditing((prev) => !prev);
+  }
+
+  const badgeTone = !rate
+    ? "bg-slate-100 text-slate-500"
+    : rate.is_stale
+      ? "bg-amber-100 text-amber-800"
+      : rate.source === "manual"
+        ? "bg-blue-50 text-blue-700"
+        : "bg-emerald-100 text-emerald-800";
+
+  const badgeLabel = !rate
+    ? "همگام‌نشده"
+    : rate.is_stale
+      ? "قدیمی"
+      : (SOURCE_SHORT_LABELS[rate.source] ?? rate.source);
+
   return (
-    <li className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-      <form onSubmit={handleSave} className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-900">
-              {code}
+    <li
+      className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-2xs transition ${
+        isSelected
+          ? "border-blue-600 ring-2 ring-blue-100"
+          : "border-slate-200 hover:border-slate-300"
+      }`}
+    >
+      <div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span
+              dir="ltr"
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
+                isSelected
+                  ? "bg-blue-600 text-white"
+                  : "bg-slate-100 text-slate-800"
+              }`}
+            >
+              {meta.symbol}
             </span>
-            <span className="text-sm font-medium text-slate-800">
-              {CURRENCY_LABELS[code] ?? code}
-            </span>
-            {rate?.is_stale && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                قدیمی (بیش از ۷ روز)
+            <div>
+              <span className="block text-sm font-bold text-slate-900">
+                {meta.nameFa}
               </span>
-            )}
+              <span
+                dir="ltr"
+                className="block text-[11px] font-semibold text-slate-400"
+              >
+                {code}
+              </span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            {rate && (
-              <span>
-                به‌روزرسانی: {formatJalaliDate(rate.updated_at)} (
-                {SOURCE_LABELS[rate.source] ?? rate.source})
-              </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${badgeTone}`}
+          >
+            {rate && !rate.is_stale && rate.source !== "manual" && (
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
             )}
-            {rate && (
-              <button
-                type="button"
-                onClick={() => onUseCurrency(code)}
-                className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                  isSelected
-                    ? "bg-blue-600 text-white"
-                    : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                {isSelected ? "ارز فعال" : "انتخاب برای نمایش"}
-              </button>
-            )}
-          </div>
+            {badgeLabel}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
+        <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+          {headlineRial !== null ? (
+            <>
+              <div
+                dir="ltr"
+                className="text-lg font-bold text-slate-900 tabular-nums"
+              >
+                {formatMoney(headlineRial, "toman", { showUnit: true })}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span dir="ltr" className="tabular-nums">
+                  {formatMoney(headlineRial, "rial", { showUnit: true })}
+                </span>
+                {rate && (
+                  <span>بروزرسانی: {formatJalaliDate(rate.updated_at)}</span>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="py-2 text-center text-xs text-slate-500">
+              هنوز دریافت نشده — دکمه بروزرسانی را بزنید.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {editing ? (
+        <form onSubmit={handleSave} className="mt-3 space-y-2">
+          <div className="flex items-center gap-1.5">
             <input
               type="text"
               dir="ltr"
@@ -151,44 +208,81 @@ function RateRow({
                 setDraft(e.target.value);
                 setError(null);
               }}
-              placeholder="نرخ هر ۱ واحد به ریال (مثلاً 700000)"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+              placeholder="نرخ به ریال (مثلاً 3000000)"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
             />
+            <button
+              type="submit"
+              disabled={saveMutation.isPending}
+              className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              ذخیره
+            </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
-          >
-            {saveMutation.isPending ? "در حال ذخیره..." : "ذخیره نرخ"}
-          </button>
+          {previewRial !== null && previewRial > 0 && (
+            <p className="text-[11px] text-slate-500">
+              معادل {formatMoney(previewRial, "toman", { showUnit: true })}
+            </p>
+          )}
 
-          {rate && (
+          {error && (
+            <p role="alert" className="text-[11px] text-rose-700">
+              {error}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between gap-2 text-[11px]">
             <button
               type="button"
-              onClick={() => deleteMutation.mutate()}
-              disabled={deleteMutation.isPending}
-              aria-label={`حذف نرخ ${code}`}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs text-rose-700 hover:bg-rose-50"
+              onClick={() => setEditing(false)}
+              className="text-slate-500 hover:text-slate-800"
             >
-              حذف
+              انصراف
             </button>
+            {rate && (
+              <button
+                type="button"
+                onClick={() => deleteMutation.mutate()}
+                disabled={deleteMutation.isPending}
+                aria-label={`حذف نرخ ${code}`}
+                className="font-medium text-rose-700 hover:underline"
+              >
+                حذف نرخ
+              </button>
+            )}
+          </div>
+        </form>
+      ) : (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          {rate ? (
+            <button
+              type="button"
+              onClick={() => onUseCurrency(code)}
+              className={`flex-1 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                isSelected
+                  ? "bg-blue-600 text-white"
+                  : "bg-slate-100 text-slate-800 hover:bg-slate-200"
+              }`}
+            >
+              {isSelected ? "ارز فعال نمایش ✓" : "نمایش با این ارز"}
+            </button>
+          ) : (
+            <span className="flex-1 text-[11px] text-slate-400">
+              آماده همگام‌سازی خودکار
+            </span>
           )}
+
+          <button
+            type="button"
+            onClick={openEditor}
+            aria-label={`تنظیم دستی ${code}`}
+            className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+          >
+            تنظیم دستی
+          </button>
         </div>
-
-        {previewRial !== null && previewRial > 0 && (
-          <p className="text-xs text-slate-500">
-            معادل حدود {formatMoney(previewRial, "toman", { showUnit: true })}
-          </p>
-        )}
-
-        {error && (
-          <p role="alert" className="text-xs text-rose-700">
-            {error}
-          </p>
-        )}
-      </form>
+      )}
     </li>
   );
 }
@@ -200,12 +294,21 @@ export function RatesPage({
   onSelectDisplayCurrency,
 }: RatesPageProps) {
   const queryClient = useQueryClient();
-  const [customCode, setCustomCode] = useState("");
-  const [customRateRaw, setCustomRateRaw] = useState("");
-  const [customError, setCustomError] = useState<string | null>(null);
   const [selectedSource, setSelectedSource] = useState<string>("");
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [calcCode, setCalcCode] = useState<string>("USD");
+  const [calcAmountRaw, setCalcAmountRaw] = useState<string>("100");
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customCode, setCustomCode] = useState("");
+  const [customRateRaw, setCustomRateRaw] = useState("");
+  const [customError, setCustomError] = useState<string | null>(null);
+
+  const items = useMemo(() => ratesData?.items ?? [], [ratesData?.items]);
+  const rateByCode = useMemo(
+    () => new Map(items.map((item) => [item.currency_code, item])),
+    [items]
+  );
 
   const autoSources = (ratesData?.sources ?? []).filter(
     (src) => src.supports_auto_fetch
@@ -246,7 +349,8 @@ export function RatesPage({
       setCustomCode("");
       setCustomRateRaw("");
       setCustomError(null);
-      queryClient.invalidateQueries({ queryKey: ["rates"] });
+      setCustomOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["rates"] });
     },
     onError: (err) => {
       setCustomError(err instanceof Error ? err.message : "خطا در افزودن ارز");
@@ -255,7 +359,7 @@ export function RatesPage({
 
   if (isLoading) {
     return (
-      <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+      <div className="mx-auto max-w-4xl rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
         در حال بارگذاری نرخ‌ها...
       </div>
     );
@@ -271,11 +375,34 @@ export function RatesPage({
     "CNY",
     "JPY",
   ];
-  const items = ratesData?.items ?? [];
-  const rateByCode = new Map(items.map((item) => [item.currency_code, item]));
   const allCodes = Array.from(
     new Set([...starter, ...items.map((item) => item.currency_code)])
   );
+
+  const selectedCalcRate = rateByCode.get(calcCode);
+  const parsedCalcAmount = Number(
+    normalizeDigits(calcAmountRaw).replace(/[,٬\s]/g, "")
+  );
+  const calcRialTotal =
+    selectedCalcRate &&
+    Number.isFinite(parsedCalcAmount) &&
+    parsedCalcAmount > 0
+      ? Math.round(
+          (parsedCalcAmount * selectedCalcRate.rial_per_unit_x10000) /
+            RATE_SCALE
+        )
+      : null;
+
+  const selectedCalcCurrency: ActiveDisplayCurrency = {
+    requestedCurrency: calcCode,
+    effectiveCurrency: selectedCalcRate ? calcCode : "TOMAN",
+    rialPerUnitX10000: selectedCalcRate?.rial_per_unit_x10000 ?? null,
+    isFallbackMissingRate: false,
+    isStaleRate: false,
+    rateUpdatedAt: selectedCalcRate?.updated_at ?? null,
+  };
+
+  const staleCount = items.filter((item) => item.is_stale).length;
 
   function handleCustomSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -293,50 +420,65 @@ export function RatesPage({
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-20">
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 text-xs text-slate-600 shadow-2xs">
-        <p className="font-bold text-slate-900">دریافت خودکار نرخ ارز از API</p>
-        <p className="mt-1">
-          تبدیل ارز فقط برای نمایش است و مبالغ در پایگاه داده همیشه به صورت ریال
-          صحیح باقی می‌مانند. با انتخاب منبع API، قیمت ارزها به‌صورت خودکار و
-          شبانه همگام‌سازی می‌شوند.
-        </p>
-
-        {autoSources.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <select
-              aria-label="منبع نرخ خودکار"
-              value={effectiveSource}
-              onChange={(e) => {
-                setSelectedSource(e.target.value);
-                setSyncNotice(null);
-                setSyncError(null);
-              }}
-              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
-            >
-              {autoSources.map((src) => (
-                <option key={src.name} value={src.name}>
-                  {SOURCE_LABELS[src.name] ?? src.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={syncMutation.isPending || !effectiveSource}
-              onClick={() =>
-                syncMutation.mutate({
-                  source: effectiveSource,
-                  currency_codes: allCodes,
-                })
-              }
-              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {syncMutation.isPending
-                ? "در حال دریافت..."
-                : "دریافت خودکار نرخ‌ها"}
-            </button>
+    <div className="space-y-4 pb-20">
+      {/* Live Market Monitor Header + Auto-Sync Controls */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              پایش نرخ لحظه‌ای ارزها
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              تبدیل ارز فقط نمایشی است و تمام مبالغ در پایگاه داده به ریال ذخیره
+              می‌شوند.{" "}
+              {items.length > 0 && (
+                <span className="font-medium text-slate-700">
+                  ({toPersianDigits(items.length)} ارز همگام‌سازی‌شده
+                  {staleCount > 0
+                    ? ` · ${toPersianDigits(staleCount)} قدیمی`
+                    : " · به‌روز"}
+                  )
+                </span>
+              )}
+            </p>
           </div>
-        )}
+
+          {autoSources.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="منبع نرخ خودکار"
+                value={effectiveSource}
+                onChange={(e) => {
+                  setSelectedSource(e.target.value);
+                  setSyncNotice(null);
+                  setSyncError(null);
+                }}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+              >
+                {autoSources.map((src) => (
+                  <option key={src.name} value={src.name}>
+                    {SOURCE_LABELS[src.name] ?? src.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={syncMutation.isPending || !effectiveSource}
+                onClick={() =>
+                  syncMutation.mutate({
+                    source: effectiveSource,
+                    currency_codes: allCodes,
+                  })
+                }
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                {syncMutation.isPending
+                  ? "در حال دریافت..."
+                  : "دریافت خودکار نرخ‌ها"}
+              </button>
+            </div>
+          )}
+        </div>
 
         {syncNotice && (
           <p
@@ -351,17 +493,65 @@ export function RatesPage({
             {syncError}
           </p>
         )}
+
+        {/* Quick Live Converter Strip */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-2.5 text-xs">
+          <span className="font-bold text-slate-700">مبدل سریع:</span>
+          <input
+            type="text"
+            dir="ltr"
+            inputMode="decimal"
+            aria-label="مقدار برای تبدیل سریع"
+            value={calcAmountRaw}
+            onChange={(e) => setCalcAmountRaw(e.target.value)}
+            className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none"
+          />
+          <select
+            aria-label="ارز مبدا مبدل سریع"
+            value={calcCode}
+            onChange={(e) => setCalcCode(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
+          >
+            {allCodes.map((code) => (
+              <option key={code} value={code}>
+                {getCurrencyMeta(code).nameFa} ({code})
+              </option>
+            ))}
+          </select>
+          <span className="text-slate-400">=</span>
+          {calcRialTotal !== null && selectedCalcRate ? (
+            <span className="flex flex-wrap items-center gap-2 font-bold text-slate-900">
+              <span dir="ltr" className="tabular-nums">
+                {formatMoney(calcRialTotal, "toman", { showUnit: true })}
+              </span>
+              <span
+                dir="ltr"
+                className="text-[11px] font-medium text-slate-500 tabular-nums"
+              >
+                ({formatMoney(calcRialTotal, "rial", { showUnit: true })} ·{" "}
+                {formatDisplayAmount(calcRialTotal, selectedCalcCurrency, {
+                  showUnit: true,
+                })}
+                )
+              </span>
+            </span>
+          ) : (
+            <span className="text-slate-500">
+              نرخ {calcCode} هنوز دریافت نشده است.
+            </span>
+          )}
+        </div>
       </section>
 
-      <h2 className="px-1 text-xs font-bold text-slate-600">
-        نرخ‌های تبدیل دستی
-      </h2>
-
-      <ul className="space-y-3">
+      {/* Monitor Windows Grid */}
+      <ul
+        aria-label="پنجره‌های پایش نرخ ارز"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+      >
         {allCodes.map((code) => {
           const rate = rateByCode.get(code);
           return (
-            <RateRow
+            <RateMonitorCard
               key={`${code}-${rate?.updated_at ?? "none"}`}
               code={code}
               rate={rate}
@@ -372,48 +562,67 @@ export function RatesPage({
         })}
       </ul>
 
+      {/* Optional Custom Currency Section */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-        <h2 className="mb-3 text-sm font-bold text-slate-900">
-          افزودن ارز دلخواه (مثلاً KWD)
-        </h2>
-        <form
-          onSubmit={handleCustomSubmit}
-          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-        >
-          <input
-            type="text"
-            dir="ltr"
-            aria-label="کد ارز دلخواه"
-            value={customCode}
-            onChange={(e) => {
-              setCustomCode(e.target.value.toUpperCase());
-              setCustomError(null);
-            }}
-            placeholder="KWD"
-            maxLength={3}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase text-slate-900"
-          />
-          <input
-            type="text"
-            dir="ltr"
-            inputMode="decimal"
-            aria-label="نرخ ارز دلخواه"
-            value={customRateRaw}
-            onChange={(e) => {
-              setCustomRateRaw(e.target.value);
-              setCustomError(null);
-            }}
-            placeholder="نرخ به ریال"
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
-          />
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900">
+              ارز دلخواه یا نرخ سفارشی
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              می‌توانید ارزهای دیگر مثل KWD یا نرخ دلخواه دستی اضافه کنید.
+            </p>
+          </div>
           <button
-            type="submit"
-            disabled={addCustomMutation.isPending}
-            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            type="button"
+            onClick={() => setCustomOpen((prev) => !prev)}
+            className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
-            افزودن نرخ
+            {customOpen ? "بستن" : "افزودن ارز دلخواه"}
           </button>
-        </form>
+        </div>
+
+        {customOpen && (
+          <form
+            onSubmit={handleCustomSubmit}
+            className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3"
+          >
+            <input
+              type="text"
+              dir="ltr"
+              aria-label="کد ارز دلخواه"
+              value={customCode}
+              onChange={(e) => {
+                setCustomCode(e.target.value.toUpperCase());
+                setCustomError(null);
+              }}
+              placeholder="KWD"
+              maxLength={3}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase"
+            />
+            <input
+              type="text"
+              dir="ltr"
+              inputMode="decimal"
+              aria-label="نرخ ارز دلخواه"
+              value={customRateRaw}
+              onChange={(e) => {
+                setCustomRateRaw(e.target.value);
+                setCustomError(null);
+              }}
+              placeholder="نرخ به ریال"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900"
+            />
+            <button
+              type="submit"
+              disabled={addCustomMutation.isPending}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              افزودن نرخ
+            </button>
+          </form>
+        )}
+
         {customError && (
           <p role="alert" className="mt-2 text-xs text-rose-700">
             {customError}

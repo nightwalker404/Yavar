@@ -7,6 +7,37 @@ export const RATE_SCALE = 10_000;
 export type CurrencyUnit = "toman" | "rial";
 export type TransactionType = "income" | "expense";
 
+export interface CurrencyMeta {
+  code: string;
+  nameFa: string;
+  symbol: string;
+}
+
+const CURRENCY_META_MAP: Record<string, CurrencyMeta> = {
+  TOMAN: { code: "TOMAN", nameFa: "تومان", symbol: "ت" },
+  IRR: { code: "IRR", nameFa: "ریال", symbol: "﷼" },
+  USD: { code: "USD", nameFa: "دلار آمریکا", symbol: "$" },
+  EUR: { code: "EUR", nameFa: "یورو", symbol: "€" },
+  GBP: { code: "GBP", nameFa: "پوند بریتانیا", symbol: "£" },
+  AED: { code: "AED", nameFa: "درهم امارات", symbol: "د.إ" },
+  TRY: { code: "TRY", nameFa: "لیر ترکیه", symbol: "₺" },
+  CAD: { code: "CAD", nameFa: "دلار کانادا", symbol: "C$" },
+  CNY: { code: "CNY", nameFa: "یوان چین", symbol: "¥" },
+  JPY: { code: "JPY", nameFa: "ین ژاپن", symbol: "¥" },
+  KWD: { code: "KWD", nameFa: "دینار کویت", symbol: "د.ک" },
+};
+
+export function getCurrencyMeta(code: string): CurrencyMeta {
+  const normalized = code.trim().toUpperCase();
+  return (
+    CURRENCY_META_MAP[normalized] ?? {
+      code: normalized,
+      nameFa: normalized,
+      symbol: normalized.slice(0, 2),
+    }
+  );
+}
+
 export interface ExchangeRateItem {
   id: number;
   currency_code: string;
