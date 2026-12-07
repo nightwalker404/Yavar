@@ -73,6 +73,67 @@ export interface UpdateTransactionInput {
   note?: string | null;
 }
 
+export interface DailySpendItem {
+  local_date: string;
+  amount_rial: number;
+}
+
+export interface TagBreakdownItem {
+  tag_id: number;
+  name: string;
+  color: string;
+  amount_rial: number;
+  count: number;
+  percent: number;
+}
+
+export interface PreviousPeriodComparison {
+  total_income_rial: number;
+  total_expense_rial: number;
+  net_rial: number;
+  expense_change_rial: number;
+  expense_change_percent: number | null;
+}
+
+export interface MonthlyBarItem {
+  label: string;
+  from_utc: string;
+  to_utc: string;
+  income_rial: number;
+  expense_rial: number;
+}
+
+export interface ReportSummaryResponse {
+  from_utc: string;
+  to_utc: string;
+  period_days: number;
+  total_income_rial: number;
+  total_expense_rial: number;
+  net_rial: number;
+  income_count: number;
+  expense_count: number;
+  transaction_count: number;
+  daily_average_rial: number;
+  income_spent_percent: number | null;
+  daily_spend: DailySpendItem[];
+  tag_breakdown: TagBreakdownItem[];
+  top_tags: TagBreakdownItem[];
+  biggest_expenses: Transaction[];
+  previous_period: PreviousPeriodComparison | NoneIfUndefined;
+  monthly_bars: MonthlyBarItem[];
+}
+
+type NoneIfUndefined = null;
+
+export interface FetchReportSummaryParams {
+  fromUtc: string;
+  toUtc: string;
+  prevFromUtc?: string;
+  prevToUtc?: string;
+  days?: number;
+  buckets?: Array<{ label: string; fromUtc: string; toUtc: string }>;
+}
+
 export interface ListTransactionsParams {
   limit?: number;
   offset?: number;
@@ -213,4 +274,30 @@ export function restoreTransaction(id: number): Promise<Transaction> {
   return apiRequest<Transaction>(`/transactions/${id}/restore`, {
     method: "POST",
   });
+}
+
+export function fetchReportSummary(
+  params: FetchReportSummaryParams
+): Promise<ReportSummaryResponse> {
+  const query = new URLSearchParams();
+  query.set("from_utc", params.fromUtc);
+  query.set("to_utc", params.toUtc);
+  if (params.prevFromUtc && params.prevToUtc) {
+    query.set("prev_from_utc", params.prevFromUtc);
+    query.set("prev_to_utc", params.prevToUtc);
+  }
+  if (params.days !== undefined) {
+    query.set("days", String(params.days));
+  }
+  if (params.buckets) {
+    for (const bucket of params.buckets) {
+      query.append(
+        "bucket",
+        `${bucket.label}|${bucket.fromUtc}|${bucket.toUtc}`
+      );
+    }
+  }
+  return apiRequest<ReportSummaryResponse>(
+    `/reports/summary?${query.toString()}`
+  );
 }
