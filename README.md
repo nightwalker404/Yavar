@@ -4,7 +4,7 @@
 
 ## Stack
 
-- **Backend:** Python 3.11+, FastAPI, SQLite (WAL + foreign keys), SQLAlchemy + Alembic, Argon2, Ruff, Pytest
+- **Backend:** Python 3.12+, FastAPI (async), PostgreSQL 16 (`asyncpg`), SQLAlchemy 2.0 Async + Alembic, `pydantic-settings`, Argon2, Ruff, Pytest
 - **Frontend:** Node 20+, React, TypeScript, Vite, ESLint, Prettier, Vitest
 - **Local-only:** bundled fonts and dependencies, no external CDNs
 
@@ -17,6 +17,7 @@ yavar/
   data/       # SQLite database (gitignored)
   backups/    # Nightly DB backups (gitignored)
   docs/       # Project documentation
+  deploy/     # Systemd, Nginx gateway, mirror, and pg_dump backup/restore scripts
 ```
 
 ## Setup

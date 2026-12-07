@@ -1,13 +1,13 @@
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.debt import Debt
 from app.models.transaction import Transaction
 
 
-def get_debt_paid_summary(
-    db: Session,
+async def get_debt_paid_summary(
+    db: AsyncSession,
     debt_id: int,
     *,
     exclude_tx_id: int | None = None,
@@ -21,17 +21,19 @@ def get_debt_paid_summary(
     if exclude_tx_id is not None:
         filters.append(Transaction.id != exclude_tx_id)
 
-    row = db.execute(
-        select(
-            func.coalesce(func.sum(Transaction.amount_rial), 0),
-            func.count(Transaction.id),
-        ).where(*filters)
+    row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(Transaction.amount_rial), 0),
+                func.count(Transaction.id),
+            ).where(*filters)
+        )
     ).one()
     return int(row[0] or 0), int(row[1] or 0)
 
 
-def validate_debt_payment(
-    db: Session,
+async def validate_debt_payment(
+    db: AsyncSession,
     user_id: int,
     debt_id: int,
     tx_type: str,
@@ -41,7 +43,7 @@ def validate_debt_payment(
     conflict_on_overpay: bool = False,
 ) -> Debt:
     """Validate debt ownership, expense type, and no overpayment."""
-    debt = db.scalar(select(Debt).where(Debt.id == debt_id, Debt.user_id == user_id))
+    debt = await db.scalar(select(Debt).where(Debt.id == debt_id, Debt.user_id == user_id))
     if debt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Debt not found")
 
@@ -51,7 +53,7 @@ def validate_debt_payment(
             detail="Debt payments must be expense transactions",
         )
 
-    paid_rial, _ = get_debt_paid_summary(db, debt.id, exclude_tx_id=exclude_tx_id)
+    paid_rial, _ = await get_debt_paid_summary(db, debt.id, exclude_tx_id=exclude_tx_id)
     remaining_rial = debt.total_rial - paid_rial
     if amount_rial > remaining_rial:
         raise HTTPException(

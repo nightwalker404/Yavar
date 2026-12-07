@@ -1,10 +1,17 @@
-from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
-from fastapi.staticfiles import StaticFiles
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.staticfiles import StaticFiles
 
 from app.auth.csrf import enforce_csrf_and_json
 from app.config import get_settings
+from app.db import get_db
+from app.observability import configure_json_logging, request_id_and_logging_middleware
 from app.routes.auth import router as auth_router
 from app.routes.debts import router as debts_router
 from app.routes.reports import router as reports_router
@@ -16,9 +23,22 @@ def _build_api_router() -> APIRouter:
     router = APIRouter()
 
     @router.get("/health", tags=["health"])
-    def health() -> dict[str, str]:
-        """Return service health status."""
+    @router.get("/healthz", tags=["health"])
+    async def healthz() -> dict[str, str]:
+        """Liveness probe."""
         return {"status": "ok"}
+
+    @router.get("/readyz", tags=["health"])
+    async def readyz(db: Annotated[AsyncSession, Depends(get_db)]) -> Response:
+        """Readiness probe verifying database connectivity."""
+        try:
+            await db.execute(text("SELECT 1"))
+            return JSONResponse({"status": "ready", "database": "ok"})
+        except SQLAlchemyError:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "database": "error"},
+            )
 
     router.include_router(auth_router)
     router.include_router(tags_router)
@@ -47,7 +67,11 @@ def _mount_frontend(app: FastAPI) -> None:
     ) -> Response:
         if request.method in {"GET", "HEAD"}:
             path = request.url.path
-            is_api = path == "/api" or path.startswith("/api/") or path == "/health"
+            is_api = (
+                path == "/api"
+                or path.startswith("/api/")
+                or path in {"/health", "/healthz", "/readyz"}
+            )
             if not is_api and not path.startswith("/assets/"):
                 rel = path.lstrip("/")
                 if rel:
@@ -61,7 +85,7 @@ def _mount_frontend(app: FastAPI) -> None:
         return await call_next(request)
 
     @app.get("/{full_path:path}", include_in_schema=False)
-    def serve_spa(full_path: str) -> FileResponse:
+    async def serve_spa(full_path: str) -> FileResponse:
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
 
@@ -71,8 +95,11 @@ def _mount_frontend(app: FastAPI) -> None:
 
 
 def create_app() -> FastAPI:
-    """Create and configure the FastAPI application."""
-    application = FastAPI(title="Yavar API", version="0.1.0")
+    """Create and configure the async FastAPI application."""
+    settings = get_settings()
+    configure_json_logging(settings.log_level)
+
+    application = FastAPI(title="Yavar API", version="0.2.0")
     application.middleware("http")(enforce_csrf_and_json)
 
     api_router = _build_api_router()
@@ -80,6 +107,7 @@ def create_app() -> FastAPI:
     application.include_router(api_router, prefix="/api", include_in_schema=False)
 
     _mount_frontend(application)
+    application.middleware("http")(request_id_and_logging_middleware)
     return application
 
 

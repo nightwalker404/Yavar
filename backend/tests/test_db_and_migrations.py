@@ -1,78 +1,52 @@
-from pathlib import Path
+from sqlalchemy import inspect, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from alembic.config import Config
-from sqlalchemy import inspect, select, text
-from sqlalchemy.orm import sessionmaker
-
-from alembic import command
 from app import create_user as create_user_cli
-from app.db import create_db_engine
 from app.models.user import User
+from tests.conftest import run_async
 
 
-def test_sqlite_pragmas_enabled_on_file_db(tmp_path: Path) -> None:
-    db_path = tmp_path / "pragmas.db"
-    engine = create_db_engine(f"sqlite:///{db_path}")
-    try:
-        with engine.connect() as conn:
-            foreign_keys = conn.execute(text("PRAGMA foreign_keys")).scalar_one()
-            journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar_one()
-        assert foreign_keys == 1
-        assert str(journal_mode).lower() == "wal"
-    finally:
-        engine.dispose()
+def test_alembic_schema_on_postgresql(async_engine: AsyncEngine) -> None:
+    async def _inspect() -> tuple[set[str], set[str]]:
+        async with async_engine.connect() as conn:
+
+            def _get_schema(sync_conn):
+                inspector = inspect(sync_conn)
+                tables = set(inspector.get_table_names())
+                tx_cols = {col["name"] for col in inspector.get_columns("transactions")}
+                return tables, tx_cols
+
+            return await conn.run_sync(_get_schema)
+
+    tables, tx_cols = run_async(_inspect())
+    assert {
+        "users",
+        "sessions",
+        "tags",
+        "transactions",
+        "transaction_tags",
+        "debts",
+        "alembic_version",
+    }.issubset(tables)
+    assert "debt_id" in tx_cols
 
 
-def test_alembic_upgrade_creates_users_and_sessions(tmp_path: Path) -> None:
-    db_path = tmp_path / "migrated.db"
-    backend_dir = Path(__file__).resolve().parents[1]
-    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
-    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+def test_create_user_cli(
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(create_user_cli, "get_session_factory", lambda: db_factory)
 
-    command.upgrade(alembic_cfg, "head")
+    exit_code = create_user_cli.main(["--username", "reza", "--password", "my-pass-123"])
+    assert exit_code == 0
 
-    engine = create_db_engine(f"sqlite:///{db_path}")
-    try:
-        inspector = inspect(engine)
-        tables = set(inspector.get_table_names())
-        assert {
-            "users",
-            "sessions",
-            "tags",
-            "transactions",
-            "transaction_tags",
-            "debts",
-            "alembic_version",
-        }.issubset(tables)
-        tx_cols = {col["name"] for col in inspector.get_columns("transactions")}
-        assert "debt_id" in tx_cols
-    finally:
-        engine.dispose()
+    async def _get_reza() -> User | None:
+        async with db_factory() as db:
+            return await db.scalar(select(User).where(User.username == "reza"))
 
+    user = run_async(_get_reza())
+    assert user is not None
+    assert user.password_hash.startswith("$argon2")
 
-def test_create_user_cli(tmp_path: Path, monkeypatch) -> None:
-    db_path = tmp_path / "cli.db"
-    backend_dir = Path(__file__).resolve().parents[1]
-    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
-    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
-    command.upgrade(alembic_cfg, "head")
-
-    engine = create_db_engine(f"sqlite:///{db_path}")
-    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    monkeypatch.setattr(create_user_cli, "get_session_factory", lambda: session_factory)
-
-    try:
-        exit_code = create_user_cli.main(["--username", "reza", "--password", "my-pass-123"])
-        assert exit_code == 0
-
-        with session_factory() as db:
-            user = db.scalar(select(User).where(User.username == "reza"))
-            assert user is not None
-            assert user.password_hash.startswith("$argon2")
-
-        dup_exit = create_user_cli.main(["--username", "reza", "--password", "another-pass"])
-        assert dup_exit == 1
-    finally:
-        engine.dispose()
+    dup_exit = create_user_cli.main(["--username", "reza", "--password", "another-pass"])
+    assert dup_exit == 1

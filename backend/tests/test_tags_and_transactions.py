@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.tag import TAG_PALETTE
 from app.models.transaction import MAX_AMOUNT_RIAL
@@ -8,8 +8,12 @@ from tests.conftest import create_test_user
 CSRF = {"X-Requested-With": "XMLHttpRequest"}
 
 
-def _login_as(client: TestClient, db_session: Session, username: str = "ali") -> int:
-    user = create_test_user(db_session, username=username, password="password-123")
+def _login_as(
+    client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    username: str = "ali",
+) -> int:
+    user = create_test_user(db_factory, username=username, password="password-123")
     res = client.post(
         "/auth/login",
         headers=CSRF,
@@ -26,9 +30,9 @@ def test_tags_requires_auth(client: TestClient) -> None:
 
 def test_tag_normalization_uniqueness_palette_and_archive_rules(
     client: TestClient,
-    db_session: Session,
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _login_as(client, db_session, "ali")
+    _login_as(client, db_factory, "ali")
 
     # Create tag with Arabic characters and extra spaces -> normalized
     create_res = client.post("/tags", headers=CSRF, json={"name": "  كيك  و  چاي  "})
@@ -104,9 +108,9 @@ def test_tag_normalization_uniqueness_palette_and_archive_rules(
 
 def test_transaction_crud_validation_local_date_filtering_and_undo(
     client: TestClient,
-    db_session: Session,
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _login_as(client, db_session, "ali")
+    _login_as(client, db_factory, "ali")
 
     food_id = client.post("/tags", headers=CSRF, json={"name": "غذا"}).json()["id"]
     work_id = client.post("/tags", headers=CSRF, json={"name": "کار"}).json()["id"]
@@ -208,8 +212,11 @@ def test_transaction_crud_validation_local_date_filtering_and_undo(
     assert client.get("/transactions").json()["total"] == 2
 
 
-def test_user_isolation_between_accounts(client: TestClient, db_session: Session) -> None:
-    _login_as(client, db_session, "ali")
+def test_user_isolation_between_accounts(
+    client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _login_as(client, db_factory, "ali")
     ali_tag_id = client.post("/tags", headers=CSRF, json={"name": "خرید"}).json()["id"]
     ali_tx_id = client.post(
         "/transactions",
@@ -219,7 +226,7 @@ def test_user_isolation_between_accounts(client: TestClient, db_session: Session
 
     # Log in as Sara in a fresh session
     client.post("/auth/logout", headers=CSRF)
-    _login_as(client, db_session, "sara")
+    _login_as(client, db_factory, "sara")
 
     assert client.get("/tags").json() == []
     assert client.get("/transactions").json()["total"] == 0
@@ -236,9 +243,9 @@ def test_user_isolation_between_accounts(client: TestClient, db_session: Session
 
 def test_table_filters_normalized_search_pagination_and_summary(
     client: TestClient,
-    db_session: Session,
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _login_as(client, db_session, "ali")
+    _login_as(client, db_factory, "ali")
 
     food_id = client.post("/tags", headers=CSRF, json={"name": "غذا"}).json()["id"]
     salary_id = client.post("/tags", headers=CSRF, json={"name": "حقوق"}).json()["id"]
@@ -311,8 +318,11 @@ def test_table_filters_normalized_search_pagination_and_summary(
     }
 
 
-def test_export_transactions_csv(client: TestClient, db_session: Session) -> None:
-    _login_as(client, db_session, "ali")
+def test_export_transactions_csv(
+    client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _login_as(client, db_factory, "ali")
     food_id = client.post("/tags", headers=CSRF, json={"name": "غذا"}).json()["id"]
     client.post(
         "/transactions",
