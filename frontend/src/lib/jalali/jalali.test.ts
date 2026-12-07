@@ -5,8 +5,10 @@ import {
   formatJalaliMonthTitle,
   isLeapJalaliYear,
   isValidJalaliDate,
+  jalaliDateRangeToUtc,
   jalaliMonthLength,
   jalaliMonthRange,
+  parseJalaliDateInput,
   shiftJalaliMonth,
   toJalaliDate,
   toTehranLocalDate,
@@ -115,5 +117,27 @@ describe("jalali", () => {
     expect(formatJalaliMonthTitle(1404, 7)).toBe("مهر ۱۴۰۴");
     expect(shiftJalaliMonth(1403, 12, 1)).toEqual({ jy: 1404, jm: 1 });
     expect(shiftJalaliMonth(1404, 1, -1)).toEqual({ jy: 1403, jm: 12 });
+  });
+
+  it("parses Jalali date inputs and converts custom ranges to UTC", () => {
+    expect(parseJalaliDateInput("۱۴۰۴/۰۷/۰۱")).toEqual({
+      jy: 1404,
+      jm: 7,
+      jd: 1,
+    });
+    expect(parseJalaliDateInput("1402/12/30")).toBeNull();
+    expect(parseJalaliDateInput("1403/12/30")).toEqual({
+      jy: 1403,
+      jm: 12,
+      jd: 30,
+    });
+
+    const range = jalaliDateRangeToUtc("۱۴۰۴/۰۷/۰۱", "۱۴۰۴/۰۷/۳۰");
+    expect(range).toEqual({
+      fromUtc: "2025-09-22T20:30:00.000Z",
+      toUtc: "2025-10-22T20:30:00.000Z",
+    });
+
+    expect(jalaliDateRangeToUtc("1402/12/30", "").error).toBeTruthy();
   });
 });

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney, parseMoneyToRial, tryParseMoneyToRial } from "./index";
+import {
+  formatMoney,
+  formatSignedMoney,
+  parseMoneyToRial,
+  rialToInputString,
+  tryParseMoneyToRial,
+} from "./index";
 
 describe("money", () => {
   it("parses Toman inputs to integer Rial", () => {
@@ -63,5 +69,18 @@ describe("money", () => {
   it("rejects floats or negative amounts in formatMoney", () => {
     expect(() => formatMoney(12.5)).toThrow(RangeError);
     expect(() => formatMoney(-10)).toThrow(RangeError);
+  });
+
+  it("formats signed net totals and editable input strings", () => {
+    expect(formatSignedMoney(-125000, "toman", { showUnit: true })).toBe(
+      "-۱۲٬۵۰۰ تومان"
+    );
+    expect(
+      formatSignedMoney(125000, "toman", { showUnit: true, showPlus: true })
+    ).toBe("+۱۲٬۵۰۰ تومان");
+    expect(formatSignedMoney(0, "toman", { showUnit: true })).toBe("۰ تومان");
+    expect(rialToInputString(125, "toman")).toBe("12.5");
+    expect(rialToInputString(125000, "toman")).toBe("12500");
+    expect(rialToInputString(125, "rial")).toBe("125");
   });
 });

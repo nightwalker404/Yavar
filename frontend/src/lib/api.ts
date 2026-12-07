@@ -43,9 +43,16 @@ export interface Transaction {
   updated_at: string;
 }
 
+export interface TransactionListSummary {
+  total_income_rial: number;
+  total_expense_rial: number;
+  net_rial: number;
+}
+
 export interface TransactionListResponse {
   items: Transaction[];
   total: number;
+  summary: TransactionListSummary;
 }
 
 export interface CreateTransactionInput {
@@ -57,6 +64,15 @@ export interface CreateTransactionInput {
   note?: string;
 }
 
+export interface UpdateTransactionInput {
+  type?: TransactionType;
+  amount_rial?: number;
+  primary_tag_id?: number;
+  extra_tag_ids?: number[];
+  occurred_at?: string;
+  note?: string | null;
+}
+
 export interface ListTransactionsParams {
   limit?: number;
   offset?: number;
@@ -64,6 +80,9 @@ export interface ListTransactionsParams {
   toUtc?: string;
   type?: TransactionType;
   tagId?: number;
+  minAmount?: number;
+  maxAmount?: number;
+  q?: string;
   sort?: "occurred_at_desc" | "occurred_at_asc" | "amount_desc" | "amount_asc";
 }
 
@@ -152,6 +171,11 @@ export function fetchTransactions(
   if (params.toUtc) query.set("to_utc", params.toUtc);
   if (params.type) query.set("type", params.type);
   if (params.tagId !== undefined) query.set("tag_id", String(params.tagId));
+  if (params.minAmount !== undefined)
+    query.set("min_amount", String(params.minAmount));
+  if (params.maxAmount !== undefined)
+    query.set("max_amount", String(params.maxAmount));
+  if (params.q) query.set("q", params.q);
   if (params.sort) query.set("sort", params.sort);
   const suffix = query.toString() ? `?${query.toString()}` : "";
   return apiRequest<TransactionListResponse>(`/transactions${suffix}`);
@@ -162,6 +186,16 @@ export function createTransaction(
 ): Promise<Transaction> {
   return apiRequest<Transaction>("/transactions", {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTransaction(
+  id: number,
+  payload: UpdateTransactionInput
+): Promise<Transaction> {
+  return apiRequest<Transaction>(`/transactions/${id}`, {
+    method: "PATCH",
     body: JSON.stringify(payload),
   });
 }

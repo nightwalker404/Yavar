@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoginForm } from "./components/LoginForm";
 import { ApiError, fetchMe, logout } from "./lib/api";
 import type { CurrencyUnit } from "./lib/money";
 import { QuickAddPage } from "./pages/QuickAddPage";
+import { TablePage } from "./pages/TablePage";
 
 const UNIT_STORAGE_KEY = "yavar_display_unit";
+
+type ActiveTab = "quick-add" | "table";
 
 function loadInitialUnit(): CurrencyUnit {
   try {
@@ -16,9 +19,24 @@ function loadInitialUnit(): CurrencyUnit {
   }
 }
 
+function tabFromPath(pathname: string): ActiveTab {
+  return pathname === "/transactions" ? "table" : "quick-add";
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const [unit, setUnit] = useState<CurrencyUnit>(loadInitialUnit);
+  const [tab, setTab] = useState<ActiveTab>(() =>
+    tabFromPath(window.location.pathname)
+  );
+
+  useEffect(() => {
+    function handlePopState() {
+      setTab(tabFromPath(window.location.pathname));
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   const meQuery = useQuery({
     queryKey: ["auth", "me"],
@@ -32,6 +50,14 @@ export function App() {
       queryClient.clear();
     },
   });
+
+  function switchTab(nextTab: ActiveTab) {
+    setTab(nextTab);
+    const targetPath = nextTab === "table" ? "/transactions" : "/";
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+  }
 
   function toggleUnit() {
     setUnit((prev) => {
@@ -72,36 +98,70 @@ export function App() {
   }
 
   return (
-    <div className="mx-auto min-h-dvh max-w-lg px-4 pt-4">
-      <header className="mb-4 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-bold text-slate-900">یاور</h1>
-          <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs text-slate-600">
-            {user.username}
-          </span>
+    <div className="mx-auto min-h-dvh max-w-4xl px-4 pt-4">
+      <header className="mb-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg font-bold text-slate-900">یاور</h1>
+            <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs text-slate-600">
+              {user.username}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleUnit}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50"
+            >
+              واحد: {unit === "toman" ? "تومان" : "ریال"}
+            </button>
+            <button
+              type="button"
+              onClick={() => logoutMutation.mutate()}
+              disabled={logoutMutation.isPending}
+              className="rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+            >
+              خروج
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <nav
+          aria-label="صفحه‌های برنامه"
+          className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
+        >
           <button
             type="button"
-            onClick={toggleUnit}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50"
+            onClick={() => switchTab("quick-add")}
+            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+              tab === "quick-add"
+                ? "bg-white text-slate-900 shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
           >
-            واحد: {unit === "toman" ? "تومان" : "ریال"}
+            ثبت سریع
           </button>
           <button
             type="button"
-            onClick={() => logoutMutation.mutate()}
-            disabled={logoutMutation.isPending}
-            className="rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+            onClick={() => switchTab("table")}
+            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+              tab === "table"
+                ? "bg-white text-slate-900 shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
           >
-            خروج
+            تراکنش‌ها
           </button>
-        </div>
+        </nav>
       </header>
 
       <main>
-        <QuickAddPage unit={unit} />
+        {tab === "quick-add" ? (
+          <QuickAddPage unit={unit} />
+        ) : (
+          <TablePage unit={unit} />
+        )}
       </main>
     </div>
   );
