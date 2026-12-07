@@ -1,13 +1,17 @@
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import create_test_user
 
 CSRF = {"X-Requested-With": "XMLHttpRequest"}
 
 
-def _login(client: TestClient, db_session: Session, username: str = "ali") -> None:
-    create_test_user(db_session, username=username, password="password-123")
+def _login(
+    client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    username: str = "ali",
+) -> None:
+    create_test_user(db_factory, username=username, password="password-123")
     res = client.post(
         "/auth/login",
         headers=CSRF,
@@ -29,9 +33,9 @@ def test_reports_summary_requires_auth(client: TestClient) -> None:
 
 def test_reports_summary_matches_table_sums_and_compares_previous_period(
     client: TestClient,
-    db_session: Session,
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _login(client, db_session)
+    _login(client, db_factory)
 
     food_id = client.post("/tags", headers=CSRF, json={"name": "غذا"}).json()["id"]
     cafe_id = client.post("/tags", headers=CSRF, json={"name": "کافه"}).json()["id"]
@@ -171,8 +175,11 @@ def test_reports_summary_matches_table_sums_and_compares_previous_period(
     assert data["monthly_bars"][1]["expense_rial"] == 800_000
 
 
-def test_reports_empty_month_and_validation(client: TestClient, db_session: Session) -> None:
-    _login(client, db_session)
+def test_reports_empty_month_and_validation(
+    client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _login(client, db_factory)
 
     empty = client.get(
         "/reports/summary",

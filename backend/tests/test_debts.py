@@ -1,13 +1,17 @@
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import create_test_user
 
 CSRF = {"X-Requested-With": "XMLHttpRequest"}
 
 
-def _login(client: TestClient, db_session: Session, username: str = "ali") -> None:
-    create_test_user(db_session, username=username, password="password-123")
+def _login(
+    client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    username: str = "ali",
+) -> None:
+    create_test_user(db_factory, username=username, password="password-123")
     res = client.post(
         "/auth/login",
         headers=CSRF,
@@ -22,9 +26,9 @@ def test_debts_requires_auth(client: TestClient) -> None:
 
 def test_debt_payment_overpayment_auto_payoff_and_undo(
     client: TestClient,
-    db_session: Session,
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _login(client, db_session, "ali")
+    _login(client, db_factory, "ali")
 
     tag_id = client.post("/tags", headers=CSRF, json={"name": "بدهی"}).json()["id"]
 
@@ -145,9 +149,9 @@ def test_debt_payment_overpayment_auto_payoff_and_undo(
 
 def test_debts_payoff_order_and_user_isolation(
     client: TestClient,
-    db_session: Session,
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _login(client, db_session, "ali")
+    _login(client, db_factory, "ali")
 
     small_id = client.post(
         "/debts", headers=CSRF, json={"name": "کوچک", "total_rial": 200_000}
@@ -171,6 +175,6 @@ def test_debts_payoff_order_and_user_isolation(
 
     # User isolation
     client.post("/auth/logout", headers=CSRF)
-    _login(client, db_session, "sara")
+    _login(client, db_factory, "sara")
     assert client.get("/debts").json()["items"] == []
     assert client.delete(f"/debts/{big_id}", headers=CSRF).status_code == 404
