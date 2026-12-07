@@ -14,9 +14,9 @@ Yavar takes the opposite bet across five principles:
 
 1. **Every coin is an integer Rial.** Inside PostgreSQL, amounts are always strict integer `amount_rial` (`BigInteger`)—never floats. Display defaults cleanly to Toman (`÷ 10`) or switches on the fly to Rial or foreign currencies (`USD`, `EUR`, `GBP`, `AED`, `TRY`, `CAD`, `CNY`, `JPY`, plus custom ISO codes) scaled `×10,000` with `BigInt` rounding.
 2. **UTC in the vault, Tehran on your screen.** Every timestamp saves in UTC (`DateTime(timezone=True)`), then aligns to `Asia/Tehran` midnight and full Jalali calendars (`فروردین` to `اسفند`, leap years included).
-3. **Rule-based honesty, zero hype AI.** A standalone Python worker crunches pure SQL and arithmetic—detecting spending jumps, budget deficits, daily burn trends, repeated identical expenses, and debt payoff timelines—without sending a byte to any LLM.
+3. **Pure SQL first, warm AI second.** A standalone Python worker crunches deterministic SQL and math (spending jumps, deficits, daily burn trends, repeated expenses, payoff projections). Want a human touch? Plug in *any* OpenAI-compatible API (`Base URL` + key) and Yavar pairs a structured **AI-ready report digest** (`today` + `week` + `month` + `debts`) with a custom friend-advisor skill to talk things through warmly.
 4. **No extra queue servers.** Instead of running Redis and Celery for a personal server, PostgreSQL itself powers the job queue via `FOR UPDATE SKIP LOCKED`.
-5. **Your data stays yours.** One-click CSV exports, nightly `pg_dump` backups with restore scripts, and Argon2 password hashing plus CSRF-protected `httpOnly` sessions.
+5. **Multi-user safe & self-hosted.** Anyone can sign up with self-registration (`ثبت‌نام`, with starter tags ready out of the box), every row is isolated per `user_id`, passwords use Argon2 + `httpOnly` CSRF sessions, and CSV export + `pg_dump` backups keep you in control.
 
 ---
 
@@ -39,7 +39,8 @@ Yavar runs as four cooperative containers inside [`docker-compose.yml`](docker-c
 - **📒 Chapter 2 — Every Receipt Searchable (`تراکنش‌ها`)**: Filter by Jalali period, type, tag, min/max amount, or search notes cleanly, edit inline, or export UTF-8 BOM CSV with formula-injection protection.
 - **📊 Chapter 3 — Jalali Dashboard & Rule-Based Insights (`داشبورد`)**: KPI cards, primary-tag donut chart (grouping tiny `< 3%` tags into `سایر`), daily spending line chart, 6-month income vs. expense bars, plus non-blocking background insights cards refreshed nightly (`02:00` Tehran time), on demand, or debounced (`10 min`) after new transactions.
 - **🧾 Chapter 4 — Hunt Down Debts (`بدهی‌ها`)**: Link expense payments to specific debts, automatically block overpayments, mark debts settled when remaining drops to `۰`, and switch between highest-balance and smallest-balance payoff order with projected payoff dates.
-- **💱 Chapter 5 — Think Globally (`نرخ ارز` & Live Switcher)**: Switch currency in the header (`TOMAN`, `IRR`, `USD`, `EUR`, etc.) with automatic API rate fetching (`market_ir` using Wallex open-market `USDTTMN` + `open.er-api.com` / jsDelivr cross-rates, or `er_api`), a live currency monitor grid + instant converter, manual overrides when needed, and 7-day staleness warnings.
+- **💱 Chapter 5 — Think Globally (`نرخ ارز` & Live Switcher)**: Switch currency cleanly with a Persian header picker (`تومان`, `ریال`, `USD`, `EUR`, etc.), automatic live API rate fetching (`market_ir` using Wallex open-market `USDTTMN` + `open.er-api.com` / jsDelivr cross-rates, or `er_api`), live monitor windows + quick converter, collapsible manual overrides, and 7-day staleness warnings.
+- **🤝 Chapter 6 — A Friend Who Knows Your Numbers (`گفت‌وگو با یاور`)**: Bring your own OpenAI-compatible endpoint (`Base URL`, API key, optional model picker) right inside the Dashboard. Driven by [`yavar_friend_advisor.md`](backend/app/prompts/yavar_friend_advisor.md) and the exact temporal digest exposed in `GET /reports/summary` & `GET /reports/ai-digest`, Yavar greets you based on today's Jalali weekday & day of month, reviews the week you just had, zooms out to your month and debts, and gives warm, practical advice—never lecturing.
 - **📱 Epilogue — Install on Your Phone**: Bundled Vazirmatn fonts, web manifest, icons, and a service worker (`sw.js`) caching the app shell as a sleek PWA.
 
 ---
@@ -55,7 +56,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Create your user account (or migrate an earlier Phase 1–7 SQLite `data/yavar.db`):
+Open the app and sign up directly via the **`ثبت‌نام`** tab (or create an account via CLI / migrate an earlier Phase 1–7 SQLite `data/yavar.db`):
 
 ```bash
 docker compose exec app python -m app.create_user --username ali --password 'your-strong-password'
@@ -133,18 +134,19 @@ npm test
 ```text
 yavar/
 ├── backend/
-│   ├── alembic/              # PostgreSQL schema migrations (0001 -> 0005)
+│   ├── alembic/              # PostgreSQL schema migrations (0001 -> 0006)
 │   ├── app/
 │   │   ├── auth/             # Argon2 hashing, httpOnly sessions, CSRF & rate limiter
-│   │   ├── models/           # SQLAlchemy 2.0 models (users, tags, transactions, debts, rates, settings, jobs, insights)
-│   │   ├── routes/           # FastAPI async endpoints
-│   │   ├── services/         # Jalali dates, text normalization, debts math, FX providers, jobs & insights rules
+│   │   ├── models/           # SQLAlchemy 2.0 models (users, tags, transactions, debts, rates, settings, jobs, insights, ai_advices)
+│   │   ├── prompts/          # Advisor skill markdown prompt (yavar_friend_advisor.md)
+│   │   ├── routes/           # FastAPI async endpoints (/auth, /tags, /transactions, /reports, /debts, /rates, /insights, /ai)
+│   │   ├── services/         # Jalali dates, normalization, debts math, FX APIs, SKIP LOCKED worker, AI digest & client
 │   │   └── worker.py         # Standalone background job runner & nightly scheduler
 │   └── tests/                # Pytest integration & concurrency suite on PostgreSQL 16
 ├── frontend/
 │   ├── public/               # PWA manifest, icons, service worker
 │   └── src/
-│       ├── components/       # CurrencySwitcher, InsightsPanel, TagAutocomplete, InlineEditor, UndoToast
+│       ├── components/       # AiAdvisorPanel, CurrencySwitcher, InsightsPanel, LoginForm, TagAutocomplete, InlineEditor, UndoToast
 │       ├── lib/              # Rial/Toman & BigInt FX conversion, Jalali math, report transforms, API client
 │       └── pages/            # QuickAddPage, TablePage, DashboardPage, DebtsPage, RatesPage
 ├── deploy/                   # Nginx configs, systemd units, mirror script, pg_dump backup & restore scripts
