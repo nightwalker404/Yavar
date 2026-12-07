@@ -3,12 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoginForm } from "./components/LoginForm";
 import { ApiError, fetchMe, logout } from "./lib/api";
 import type { CurrencyUnit } from "./lib/money";
+import { DashboardPage } from "./pages/DashboardPage";
 import { QuickAddPage } from "./pages/QuickAddPage";
 import { TablePage } from "./pages/TablePage";
 
 const UNIT_STORAGE_KEY = "yavar_display_unit";
 
-type ActiveTab = "quick-add" | "table";
+type ActiveTab = "quick-add" | "table" | "dashboard";
 
 function loadInitialUnit(): CurrencyUnit {
   try {
@@ -20,7 +21,9 @@ function loadInitialUnit(): CurrencyUnit {
 }
 
 function tabFromPath(pathname: string): ActiveTab {
-  return pathname === "/transactions" ? "table" : "quick-add";
+  if (pathname === "/transactions") return "table";
+  if (pathname === "/dashboard") return "dashboard";
+  return "quick-add";
 }
 
 export function App() {
@@ -53,7 +56,12 @@ export function App() {
 
   function switchTab(nextTab: ActiveTab) {
     setTab(nextTab);
-    const targetPath = nextTab === "table" ? "/transactions" : "/";
+    const targetPath =
+      nextTab === "table"
+        ? "/transactions"
+        : nextTab === "dashboard"
+          ? "/dashboard"
+          : "/";
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, "", targetPath);
     }
@@ -129,7 +137,7 @@ export function App() {
 
         <nav
           aria-label="صفحه‌های برنامه"
-          className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
+          className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
         >
           <button
             type="button"
@@ -153,14 +161,30 @@ export function App() {
           >
             تراکنش‌ها
           </button>
+          <button
+            type="button"
+            onClick={() => switchTab("dashboard")}
+            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+              tab === "dashboard"
+                ? "bg-white text-slate-900 shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            داشبورد
+          </button>
         </nav>
       </header>
 
       <main>
         {tab === "quick-add" ? (
           <QuickAddPage unit={unit} />
-        ) : (
+        ) : tab === "table" ? (
           <TablePage unit={unit} />
+        ) : (
+          <DashboardPage
+            unit={unit}
+            onGoToQuickAdd={() => switchTab("quick-add")}
+          />
         )}
       </main>
     </div>

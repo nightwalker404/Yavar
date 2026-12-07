@@ -6,6 +6,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from app.auth.csrf import enforce_csrf_and_json
 from app.config import get_settings
 from app.routes.auth import router as auth_router
+from app.routes.reports import router as reports_router
 from app.routes.tags import router as tags_router
 from app.routes.transactions import router as transactions_router
 
@@ -21,6 +22,7 @@ def _build_api_router() -> APIRouter:
     router.include_router(auth_router)
     router.include_router(tags_router)
     router.include_router(transactions_router)
+    router.include_router(reports_router)
     return router
 
 
