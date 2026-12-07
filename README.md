@@ -80,3 +80,7 @@ npm run lint
 npm run format:check
 npm test
 ```
+
+### 4. Backups & Production Deploy
+
+See [docs/deploy.md](docs/deploy.md) for systemd, HTTPS reverse proxy (`Caddyfile` / `nginx.conf`), nightly SQLite backups (`python -m app.backup create`), and fresh-machine restore steps.

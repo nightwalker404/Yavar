@@ -1,0 +1,20 @@
+[Unit]
+Description=Yavar personal finance FastAPI service
+After=network.target
+
+[Service]
+Type=simple
+User=yavar
+Group=yavar
+WorkingDirectory=/opt/yavar/backend
+EnvironmentFile=/opt/yavar/.env
+ExecStart=/opt/yavar/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/yavar/data /opt/yavar/backups
+
+[Install]
+WantedBy=multi-user.target
