@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     csrf_header_name: str = "X-Requested-With"
     frontend_dist_dir: Path = ROOT_DIR / "frontend" / "dist"
 
+    worker_poll_seconds: float = 2.0
+    job_timeout_seconds: float = 120.0
+    job_max_retries: int = 3
+    job_backoff_base_seconds: int = 30
+    insights_recompute_cooldown_seconds: int = 600
+    insights_nightly_hour_tehran: int = 2
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"

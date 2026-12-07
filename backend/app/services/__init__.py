@@ -1,5 +1,30 @@
-from app.services.dates import TEHRAN_TZ, to_tehran_local_date
+from app.services.dates import (
+    TEHRAN_TZ,
+    format_jalali_period,
+    gregorian_to_jalali,
+    is_leap_jalali_year,
+    jalali_month_length,
+    jalali_month_range_utc,
+    jalali_period_from_utc,
+    jalali_to_gregorian,
+    parse_jalali_period,
+    shift_jalali_month,
+    tehran_jalali_date,
+    to_tehran_local_date,
+)
 from app.services.debts import get_debt_paid_summary, validate_debt_payment
+from app.services.insights import recompute_insights_for_user
+from app.services.jobs import (
+    DEFAULT_JOB_HANDLERS,
+    JOB_TYPE_RECOMPUTE_INSIGHTS,
+    claim_next_job,
+    compute_backoff_seconds,
+    enqueue_recompute_insights,
+    ensure_nightly_insights_jobs,
+    execute_job,
+    reclaim_stale_running_jobs,
+    run_worker_once,
+)
 from app.services.normalize import normalize_digits, normalize_text
 from app.services.rates import (
     STALE_RATE_DAYS,
@@ -11,16 +36,36 @@ from app.services.rates import (
 )
 
 __all__ = [
+    "DEFAULT_JOB_HANDLERS",
+    "JOB_TYPE_RECOMPUTE_INSIGHTS",
     "ManualRateProvider",
     "RateProvider",
     "RateProviderRegistry",
     "STALE_RATE_DAYS",
     "TEHRAN_TZ",
+    "claim_next_job",
+    "compute_backoff_seconds",
+    "enqueue_recompute_insights",
+    "ensure_nightly_insights_jobs",
+    "execute_job",
+    "format_jalali_period",
     "get_debt_paid_summary",
     "get_rate_provider_registry",
+    "gregorian_to_jalali",
+    "is_leap_jalali_year",
     "is_rate_stale",
+    "jalali_month_length",
+    "jalali_month_range_utc",
+    "jalali_period_from_utc",
+    "jalali_to_gregorian",
     "normalize_digits",
     "normalize_text",
+    "parse_jalali_period",
+    "reclaim_stale_running_jobs",
+    "recompute_insights_for_user",
+    "run_worker_once",
+    "shift_jalali_month",
+    "tehran_jalali_date",
     "to_tehran_local_date",
     "validate_debt_payment",
 ]
