@@ -588,3 +588,109 @@ export function recomputeInsights(
     body: JSON.stringify(period ? { period } : {}),
   });
 }
+
+export interface AiSettings {
+  base_url: string | null;
+  model: string | null;
+  has_api_key: boolean;
+  api_key_preview: string | null;
+  is_configured: boolean;
+}
+
+export interface UpdateAiSettingsInput {
+  base_url?: string | null;
+  api_key?: string | null;
+  model?: string | null;
+  clear_api_key?: boolean;
+}
+
+export interface AiReportTodayContext {
+  tehran_local_date: string;
+  jalali_date: string;
+  jalali_label: string;
+  weekday_fa: string;
+  weekday_en: string;
+  time_of_day_fa: string;
+  day_of_month: number;
+  days_in_month: number;
+  days_remaining_in_month: number;
+  month_progress_percent: number;
+  is_current_month: boolean;
+}
+
+export interface AiReportDigest {
+  currency_note: string;
+  today: AiReportTodayContext;
+  week: {
+    label: string;
+    income_toman: number;
+    expense_toman: number;
+    net_toman: number;
+    transaction_count: number;
+  };
+  month: {
+    period: string;
+    label: string;
+    income_toman: number;
+    expense_toman: number;
+    net_toman: number;
+    transaction_count: number;
+  };
+  debts: {
+    active_count: number;
+    paid_off_count: number;
+    total_remaining_toman: number;
+  };
+  highlights: string[];
+  narrative_brief: string;
+}
+
+export interface AiAdviceItem {
+  id: number;
+  period: string;
+  model: string;
+  advice_text: string;
+  created_at: string;
+}
+
+export interface AiAdviceResponse {
+  period: string;
+  is_configured: boolean;
+  advice: AiAdviceItem | null;
+  report_context: AiReportDigest;
+}
+
+export function fetchAiSettings(): Promise<AiSettings> {
+  return apiRequest<AiSettings>("/ai/settings");
+}
+
+export function updateAiSettings(
+  payload: UpdateAiSettingsInput
+): Promise<AiSettings> {
+  return apiRequest<AiSettings>("/ai/settings", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAiModels(): Promise<{ models: string[] }> {
+  return apiRequest<{ models: string[] }>("/ai/models");
+}
+
+export function fetchAiAdvice(period?: string): Promise<AiAdviceResponse> {
+  const query = new URLSearchParams();
+  if (period) {
+    query.set("period", period);
+  }
+  const suffix = query.toString();
+  return apiRequest<AiAdviceResponse>(
+    `/ai/advice${suffix ? `?${suffix}` : ""}`
+  );
+}
+
+export function generateAiAdvice(period?: string): Promise<AiAdviceResponse> {
+  return apiRequest<AiAdviceResponse>("/ai/advice", {
+    method: "POST",
+    body: JSON.stringify(period ? { period } : {}),
+  });
+}

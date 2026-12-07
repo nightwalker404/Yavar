@@ -14,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AiAdvisorPanel } from "../components/AiAdvisorPanel";
 import { InsightsPanel } from "../components/InsightsPanel";
 import { fetchReportSummary } from "../lib/api";
 import {
@@ -684,6 +685,8 @@ export function DashboardPage({
           </section>
         </>
       )}
+
+      <AiAdvisorPanel period={selectedPeriod} monthTitle={selectedMonthTitle} />
 
       <InsightsPanel
         period={selectedPeriod}
