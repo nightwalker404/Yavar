@@ -1,0 +1,318 @@
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field, StrictInt
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.auth.dependencies import get_current_user
+from app.db import ensure_utc, get_db, utcnow
+from app.models.tag import Tag
+from app.models.transaction import MAX_AMOUNT_RIAL, Transaction
+from app.models.user import User
+from app.routes.tags import TagOut
+from app.services.dates import to_tehran_local_date
+from app.services.normalize import normalize_text
+
+router = APIRouter(prefix="/transactions", tags=["transactions"])
+
+TransactionType = Literal["income", "expense"]
+SortOrder = Literal["occurred_at_desc", "occurred_at_asc", "amount_desc", "amount_asc"]
+AmountRial = Annotated[StrictInt, Field(gt=0, le=MAX_AMOUNT_RIAL)]
+
+
+class TransactionCreateRequest(BaseModel):
+    type: TransactionType
+    amount_rial: AmountRial
+    primary_tag_id: StrictInt
+    extra_tag_ids: list[StrictInt] = Field(default_factory=list)
+    occurred_at: datetime | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class TransactionUpdateRequest(BaseModel):
+    type: TransactionType | None = None
+    amount_rial: AmountRial | None = None
+    primary_tag_id: StrictInt | None = None
+    extra_tag_ids: list[StrictInt] | None = None
+    occurred_at: datetime | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class TransactionOut(BaseModel):
+    id: int
+    type: TransactionType
+    amount_rial: int
+    primary_tag: TagOut
+    extra_tags: list[TagOut]
+    occurred_at: datetime
+    local_date: str
+    note: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_orm_tx(cls, tx: Transaction) -> "TransactionOut":
+        return cls(
+            id=tx.id,
+            type=tx.type,  # type: ignore[arg-type]
+            amount_rial=tx.amount_rial,
+            primary_tag=TagOut.from_orm_tag(tx.primary_tag),
+            extra_tags=[
+                TagOut.from_orm_tag(tag)
+                for tag in sorted(tx.extra_tags, key=lambda item: item.name)
+            ],
+            occurred_at=ensure_utc(tx.occurred_at),
+            local_date=tx.local_date,
+            note=tx.note,
+            created_at=ensure_utc(tx.created_at),
+            updated_at=ensure_utc(tx.updated_at),
+        )
+
+
+class TransactionListResponse(BaseModel):
+    items: list[TransactionOut]
+    total: int
+
+
+class TransactionDeleteResponse(BaseModel):
+    status: str
+    id: int
+    deleted_at: datetime
+
+
+def _normalize_note(note: str | None) -> str | None:
+    if note is None:
+        return None
+    clean = normalize_text(note)
+    if not clean:
+        return None
+    if len(clean) > 500:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Note must be at most 500 characters",
+        )
+    return clean
+
+
+def _resolve_tags(
+    db: Session,
+    user_id: int,
+    primary_tag_id: int,
+    extra_tag_ids: list[int],
+    allowed_archived_ids: set[int] | None = None,
+) -> tuple[Tag, list[Tag]]:
+    allowed_archived = allowed_archived_ids or set()
+    unique_extra_ids: list[int] = []
+    seen: set[int] = {primary_tag_id}
+    for tag_id in extra_tag_ids:
+        if tag_id not in seen:
+            seen.add(tag_id)
+            unique_extra_ids.append(tag_id)
+
+    all_ids = [primary_tag_id, *unique_extra_ids]
+    tags = db.scalars(select(Tag).where(Tag.user_id == user_id, Tag.id.in_(all_ids))).all()
+    by_id = {tag.id: tag for tag in tags}
+
+    if len(by_id) != len(all_ids):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found")
+
+    for tag_id in all_ids:
+        tag = by_id[tag_id]
+        if tag.is_archived and tag_id not in allowed_archived:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Cannot assign an archived tag",
+            )
+
+    return by_id[primary_tag_id], [by_id[tag_id] for tag_id in unique_extra_ids]
+
+
+def _get_transaction(
+    db: Session,
+    user_id: int,
+    tx_id: int,
+    *,
+    include_deleted: bool = False,
+) -> Transaction:
+    stmt = (
+        select(Transaction)
+        .options(selectinload(Transaction.primary_tag), selectinload(Transaction.extra_tags))
+        .where(Transaction.id == tx_id, Transaction.user_id == user_id)
+    )
+    if not include_deleted:
+        stmt = stmt.where(Transaction.deleted_at.is_(None))
+    tx = db.scalar(stmt)
+    if tx is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    return tx
+
+
+@router.get("", response_model=TransactionListResponse)
+def list_transactions(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    from_utc: Annotated[datetime | None, Query()] = None,
+    to_utc: Annotated[datetime | None, Query()] = None,
+    tx_type: Annotated[TransactionType | None, Query(alias="type")] = None,
+    tag_id: Annotated[int | None, Query()] = None,
+    sort: Annotated[SortOrder, Query()] = "occurred_at_desc",
+) -> TransactionListResponse:
+    """List active transactions for the current user with filtering and sorting."""
+    filters = [
+        Transaction.user_id == current_user.id,
+        Transaction.deleted_at.is_(None),
+    ]
+    if from_utc is not None:
+        filters.append(Transaction.occurred_at >= ensure_utc(from_utc))
+    if to_utc is not None:
+        filters.append(Transaction.occurred_at < ensure_utc(to_utc))
+    if tx_type is not None:
+        filters.append(Transaction.type == tx_type)
+    if tag_id is not None:
+        filters.append(
+            or_(
+                Transaction.primary_tag_id == tag_id,
+                Transaction.extra_tags.any(Tag.id == tag_id),
+            )
+        )
+
+    total = db.scalar(select(func.count()).select_from(Transaction).where(*filters)) or 0
+
+    order_clauses = {
+        "occurred_at_desc": (Transaction.occurred_at.desc(), Transaction.id.desc()),
+        "occurred_at_asc": (Transaction.occurred_at.asc(), Transaction.id.asc()),
+        "amount_desc": (Transaction.amount_rial.desc(), Transaction.id.desc()),
+        "amount_asc": (Transaction.amount_rial.asc(), Transaction.id.asc()),
+    }[sort]
+
+    rows = db.scalars(
+        select(Transaction)
+        .options(selectinload(Transaction.primary_tag), selectinload(Transaction.extra_tags))
+        .where(*filters)
+        .order_by(*order_clauses)
+        .offset(offset)
+        .limit(limit)
+    ).all()
+
+    return TransactionListResponse(
+        items=[TransactionOut.from_orm_tx(row) for row in rows],
+        total=total,
+    )
+
+
+@router.post("", response_model=TransactionOut, status_code=status.HTTP_201_CREATED)
+def create_transaction(
+    payload: TransactionCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TransactionOut:
+    """Create a transaction with one required primary tag and optional extra tags."""
+    primary_tag, extra_tags = _resolve_tags(
+        db,
+        current_user.id,
+        payload.primary_tag_id,
+        payload.extra_tag_ids,
+    )
+    occurred_at = ensure_utc(payload.occurred_at) if payload.occurred_at else utcnow()
+    now = utcnow()
+    tx = Transaction(
+        user_id=current_user.id,
+        type=payload.type,
+        amount_rial=payload.amount_rial,
+        primary_tag_id=primary_tag.id,
+        occurred_at=occurred_at,
+        local_date=to_tehran_local_date(occurred_at),
+        note=_normalize_note(payload.note),
+        created_at=now,
+        updated_at=now,
+        extra_tags=extra_tags,
+    )
+    db.add(tx)
+    db.commit()
+    return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
+
+
+@router.patch("/{tx_id}", response_model=TransactionOut)
+def update_transaction(
+    tx_id: int,
+    payload: TransactionUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TransactionOut:
+    """Update an active transaction owned by the current user."""
+    tx = _get_transaction(db, current_user.id, tx_id)
+
+    if payload.type is not None:
+        tx.type = payload.type
+    if payload.amount_rial is not None:
+        tx.amount_rial = payload.amount_rial
+
+    if payload.primary_tag_id is not None or payload.extra_tag_ids is not None:
+        existing_tag_ids = {tx.primary_tag_id, *(tag.id for tag in tx.extra_tags)}
+        next_primary_id = (
+            payload.primary_tag_id if payload.primary_tag_id is not None else tx.primary_tag_id
+        )
+        next_extra_ids = (
+            payload.extra_tag_ids
+            if payload.extra_tag_ids is not None
+            else [tag.id for tag in tx.extra_tags]
+        )
+        primary_tag, extra_tags = _resolve_tags(
+            db,
+            current_user.id,
+            next_primary_id,
+            next_extra_ids,
+            allowed_archived_ids=existing_tag_ids,
+        )
+        tx.primary_tag_id = primary_tag.id
+        tx.extra_tags = extra_tags
+
+    if payload.occurred_at is not None:
+        occurred_at = ensure_utc(payload.occurred_at)
+        tx.occurred_at = occurred_at
+        tx.local_date = to_tehran_local_date(occurred_at)
+
+    if "note" in payload.model_fields_set:
+        tx.note = _normalize_note(payload.note)
+
+    tx.updated_at = utcnow()
+    db.commit()
+    return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
+
+
+@router.delete("/{tx_id}", response_model=TransactionDeleteResponse)
+def soft_delete_transaction(
+    tx_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TransactionDeleteResponse:
+    """Soft-delete a transaction by setting deleted_at."""
+    tx = _get_transaction(db, current_user.id, tx_id)
+    now = utcnow()
+    tx.deleted_at = now
+    tx.updated_at = now
+    db.commit()
+    return TransactionDeleteResponse(status="ok", id=tx.id, deleted_at=now)
+
+
+@router.post("/{tx_id}/restore", response_model=TransactionOut)
+def restore_transaction(
+    tx_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TransactionOut:
+    """Restore a soft-deleted transaction for undo."""
+    tx = _get_transaction(db, current_user.id, tx_id, include_deleted=True)
+    if tx.deleted_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Transaction is not deleted",
+        )
+    tx.deleted_at = None
+    tx.updated_at = utcnow()
+    db.commit()
+    return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
