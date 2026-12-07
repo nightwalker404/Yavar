@@ -102,6 +102,18 @@ describe("App", () => {
           json: async () => [],
         } as Response;
       }
+      if (url.includes("/insights")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            period: "1405-09",
+            items: [],
+            last_computed_at: null,
+            job: null,
+          }),
+        } as Response;
+      }
       if (url.includes("/debts")) {
         return {
           ok: true,

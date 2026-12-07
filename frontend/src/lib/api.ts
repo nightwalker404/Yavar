@@ -433,3 +433,133 @@ export function deleteDebt(
     method: "DELETE",
   });
 }
+
+export interface TagsJumpedItem {
+  tag_id: number;
+  tag_name: string;
+  tag_color: string;
+  current_rial: number;
+  previous_rial: number;
+  delta_rial: number;
+  change_percent: number;
+}
+
+export interface SpendAboveIncomeData {
+  total_income_rial: number;
+  total_expense_rial: number;
+  deficit_rial: number;
+  over_percent: number | null;
+}
+
+export interface DailyAverageTrendData {
+  current_daily_avg_rial: number;
+  previous_daily_avg_rial: number;
+  delta_rial: number;
+  change_percent: number;
+  direction: "up" | "down" | "flat";
+  current_elapsed_days: number;
+  previous_days: number;
+}
+
+export interface RepeatedExpenseItem {
+  tag_id: number;
+  tag_name: string;
+  tag_color: string;
+  amount_rial: number;
+  count: number;
+  total_rial: number;
+}
+
+export interface DebtProjectionItem {
+  debt_id: number;
+  debt_name: string;
+  remaining_rial: number;
+  monthly_pace_rial: number;
+  estimated_months: number | null;
+  estimated_payoff_local_date: string | null;
+}
+
+export interface DebtPayoffProjectionData {
+  total_remaining_rial: number;
+  total_monthly_pace_rial: number;
+  total_estimated_months: number | null;
+  items: DebtProjectionItem[];
+}
+
+export type InsightItem =
+  | {
+      id: number;
+      period: string;
+      kind: "tags_jumped";
+      data: { items: TagsJumpedItem[] };
+      created_at: string;
+    }
+  | {
+      id: number;
+      period: string;
+      kind: "spend_above_income";
+      data: SpendAboveIncomeData;
+      created_at: string;
+    }
+  | {
+      id: number;
+      period: string;
+      kind: "daily_average_trend";
+      data: DailyAverageTrendData;
+      created_at: string;
+    }
+  | {
+      id: number;
+      period: string;
+      kind: "repeated_expenses";
+      data: { items: RepeatedExpenseItem[] };
+      created_at: string;
+    }
+  | {
+      id: number;
+      period: string;
+      kind: "debt_payoff_projection";
+      data: DebtPayoffProjectionData;
+      created_at: string;
+    };
+
+export interface InsightJobStatus {
+  id: number;
+  status: "pending" | "running" | "done" | "failed" | string;
+  attempts: number;
+  run_at: string;
+  updated_at: string;
+  error: string | null;
+}
+
+export interface InsightsResponse {
+  period: string;
+  items: InsightItem[];
+  last_computed_at: string | null;
+  job: InsightJobStatus | null;
+}
+
+export interface RecomputeInsightsResponse {
+  job_id: number;
+  period: string;
+  status: string;
+  run_at: string;
+}
+
+export function fetchInsights(period?: string): Promise<InsightsResponse> {
+  const query = new URLSearchParams();
+  if (period) {
+    query.set("period", period);
+  }
+  const suffix = query.toString();
+  return apiRequest<InsightsResponse>(`/insights${suffix ? `?${suffix}` : ""}`);
+}
+
+export function recomputeInsights(
+  period?: string
+): Promise<RecomputeInsightsResponse> {
+  return apiRequest<RecomputeInsightsResponse>("/insights/recompute", {
+    method: "POST",
+    body: JSON.stringify(period ? { period } : {}),
+  });
+}

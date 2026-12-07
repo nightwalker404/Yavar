@@ -14,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { InsightsPanel } from "../components/InsightsPanel";
 import { fetchReportSummary } from "../lib/api";
 import {
   formatJalaliLocalDate,
@@ -204,6 +205,13 @@ export function DashboardPage({
     [report, displayCurrency]
   );
 
+  const selectedPeriod = `${String(selectedMonth.jy).padStart(4, "0")}-${String(
+    selectedMonth.jm
+  ).padStart(2, "0")}`;
+  const selectedMonthTitle = formatJalaliMonthTitle(
+    selectedMonth.jy,
+    selectedMonth.jm
+  );
   const prevMonthTitle = formatJalaliMonthTitle(
     periodSpec.prevMonth.jy,
     periodSpec.prevMonth.jm
@@ -676,6 +684,12 @@ export function DashboardPage({
           </section>
         </>
       )}
+
+      <InsightsPanel
+        period={selectedPeriod}
+        monthTitle={selectedMonthTitle}
+        displayCurrency={displayCurrency}
+      />
     </div>
   );
 }
