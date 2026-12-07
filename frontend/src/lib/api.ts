@@ -1,4 +1,4 @@
-import type { TransactionType } from "./money";
+import type { ExchangeRateItem, TransactionType } from "./money";
 
 export const MAX_AMOUNT_RIAL = 1_000_000_000_000;
 
@@ -368,6 +368,62 @@ export function createDebt(payload: CreateDebtInput): Promise<Debt> {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export interface UserSettings {
+  display_currency: string;
+}
+
+export interface RateSourceInfo {
+  name: string;
+  supports_auto_fetch: boolean;
+}
+
+export interface RatesListResponse {
+  starter_currencies: string[];
+  sources: RateSourceInfo[];
+  items: ExchangeRateItem[];
+}
+
+export function fetchSettings(): Promise<UserSettings> {
+  return apiRequest<UserSettings>("/settings");
+}
+
+export function updateSettings(displayCurrency: string): Promise<UserSettings> {
+  return apiRequest<UserSettings>("/settings", {
+    method: "PATCH",
+    body: JSON.stringify({ display_currency: displayCurrency }),
+  });
+}
+
+export function fetchRates(): Promise<RatesListResponse> {
+  return apiRequest<RatesListResponse>("/rates");
+}
+
+export function upsertRate(
+  currencyCode: string,
+  rialPerUnitX10000: number,
+  source = "manual"
+): Promise<ExchangeRateItem> {
+  return apiRequest<ExchangeRateItem>(
+    `/rates/${encodeURIComponent(currencyCode)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        rial_per_unit_x10000: rialPerUnitX10000,
+        source,
+      }),
+    }
+  );
+}
+
+export function deleteRate(
+  currencyCode: string
+): Promise<{ status: string; currency_code: string }> {
+  return apiRequest<{ status: string; currency_code: string }>(
+    `/rates/${encodeURIComponent(currencyCode)}`,
+    { method: "DELETE" }
+  );
 }
 
 export function deleteDebt(

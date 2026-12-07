@@ -1,36 +1,47 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoginForm } from "./components/LoginForm";
-import { ApiError, fetchMe, logout } from "./lib/api";
-import type { CurrencyUnit } from "./lib/money";
+import {
+  ApiError,
+  fetchMe,
+  fetchRates,
+  fetchSettings,
+  logout,
+  updateSettings,
+} from "./lib/api";
+import { resolveDisplayCurrency } from "./lib/money";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DebtsPage } from "./pages/DebtsPage";
 import { QuickAddPage } from "./pages/QuickAddPage";
+import { RatesPage } from "./pages/RatesPage";
 import { TablePage } from "./pages/TablePage";
 
-const UNIT_STORAGE_KEY = "yavar_display_unit";
+const CURRENCY_STORAGE_KEY = "yavar_display_currency";
 
-type ActiveTab = "quick-add" | "table" | "dashboard" | "debts";
+type ActiveTab = "quick-add" | "table" | "dashboard" | "debts" | "rates";
 
-function loadInitialUnit(): CurrencyUnit {
+function loadInitialCurrency(): string {
   try {
-    const saved = window.localStorage.getItem(UNIT_STORAGE_KEY);
-    return saved === "rial" ? "rial" : "toman";
+    const saved = window.localStorage.getItem(CURRENCY_STORAGE_KEY);
+    if (saved) return saved.toUpperCase();
   } catch {
-    return "toman";
+    // ignore storage restrictions
   }
+  return "TOMAN";
 }
 
 function tabFromPath(pathname: string): ActiveTab {
   if (pathname === "/transactions") return "table";
   if (pathname === "/dashboard") return "dashboard";
   if (pathname === "/debts") return "debts";
+  if (pathname === "/rates") return "rates";
   return "quick-add";
 }
 
 export function App() {
   const queryClient = useQueryClient();
-  const [unit, setUnit] = useState<CurrencyUnit>(loadInitialUnit);
+  const [localCurrency, setLocalCurrency] =
+    useState<string>(loadInitialCurrency);
   const [tab, setTab] = useState<ActiveTab>(() =>
     tabFromPath(window.location.pathname)
   );
@@ -49,12 +60,75 @@ export function App() {
     retry: false,
   });
 
+  const isAuthenticated = Boolean(meQuery.data);
+
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: fetchSettings,
+    enabled: isAuthenticated,
+  });
+
+  const ratesQuery = useQuery({
+    queryKey: ["rates"],
+    queryFn: fetchRates,
+    enabled: isAuthenticated,
+  });
+
+  const updateSettingsMutation = useMutation({
+    mutationFn: updateSettings,
+    onSuccess: (res) => {
+      queryClient.setQueryData(["settings"], res);
+      try {
+        window.localStorage.setItem(CURRENCY_STORAGE_KEY, res.display_currency);
+      } catch {
+        // ignore storage errors
+      }
+    },
+  });
+
   const logoutMutation = useMutation({
     mutationFn: logout,
     onSuccess: () => {
       queryClient.clear();
     },
   });
+
+  const requestedCurrency =
+    settingsQuery.data?.display_currency ?? localCurrency;
+
+  const displayCurrency = useMemo(
+    () =>
+      resolveDisplayCurrency(requestedCurrency, ratesQuery.data?.items ?? []),
+    [requestedCurrency, ratesQuery.data?.items]
+  );
+
+  const currencyOptions = useMemo(() => {
+    const starter = ratesQuery.data?.starter_currencies ?? [
+      "USD",
+      "EUR",
+      "GBP",
+      "AED",
+      "TRY",
+      "CAD",
+      "CNY",
+      "JPY",
+    ];
+    const savedCodes = (ratesQuery.data?.items ?? []).map(
+      (r) => r.currency_code
+    );
+    return Array.from(new Set([...starter, ...savedCodes]));
+  }, [ratesQuery.data]);
+
+  function selectDisplayCurrency(nextCode: string) {
+    const clean = nextCode.trim().toUpperCase();
+    setLocalCurrency(clean);
+    try {
+      window.localStorage.setItem(CURRENCY_STORAGE_KEY, clean);
+    } catch {
+      // ignore storage errors
+    }
+    updateSettingsMutation.mutate(clean);
+  }
 
   function switchTab(nextTab: ActiveTab) {
     setTab(nextTab);
@@ -65,22 +139,12 @@ export function App() {
           ? "/dashboard"
           : nextTab === "debts"
             ? "/debts"
-            : "/";
+            : nextTab === "rates"
+              ? "/rates"
+              : "/";
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, "", targetPath);
     }
-  }
-
-  function toggleUnit() {
-    setUnit((prev) => {
-      const next: CurrencyUnit = prev === "toman" ? "rial" : "toman";
-      try {
-        window.localStorage.setItem(UNIT_STORAGE_KEY, next);
-      } catch {
-        // ignore storage restrictions
-      }
-      return next;
-    });
   }
 
   if (meQuery.isLoading) {
@@ -109,10 +173,14 @@ export function App() {
     return <LoginForm />;
   }
 
+  const isForeignDisplay =
+    displayCurrency.effectiveCurrency !== "TOMAN" &&
+    displayCurrency.effectiveCurrency !== "IRR";
+
   return (
     <div className="mx-auto min-h-dvh max-w-4xl px-4 pt-4">
       <header className="mb-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h1 className="text-lg font-bold text-slate-900">یاور</h1>
             <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs text-slate-600">
@@ -121,13 +189,21 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleUnit}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50"
+            <select
+              aria-label="واحد نمایش"
+              value={requestedCurrency}
+              onChange={(e) => selectDisplayCurrency(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:border-blue-600 focus:outline-none"
             >
-              واحد: {unit === "toman" ? "تومان" : "ریال"}
-            </button>
+              <option value="TOMAN">تومان</option>
+              <option value="IRR">ریال</option>
+              {currencyOptions.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </select>
+
             <button
               type="button"
               onClick={() => logoutMutation.mutate()}
@@ -141,67 +217,97 @@ export function App() {
 
         <nav
           aria-label="صفحه‌های برنامه"
-          className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
+          className="grid grid-cols-5 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
         >
-          <button
-            type="button"
-            onClick={() => switchTab("quick-add")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
-              tab === "quick-add"
-                ? "bg-white text-slate-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            ثبت سریع
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("table")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
-              tab === "table"
-                ? "bg-white text-slate-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            تراکنش‌ها
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("dashboard")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
-              tab === "dashboard"
-                ? "bg-white text-slate-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            داشبورد
-          </button>
-          <button
-            type="button"
-            onClick={() => switchTab("debts")}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
-              tab === "debts"
-                ? "bg-white text-slate-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            بدهی‌ها
-          </button>
+          {(
+            [
+              ["quick-add", "ثبت سریع"],
+              ["table", "تراکنش‌ها"],
+              ["dashboard", "داشبورد"],
+              ["debts", "بدهی‌ها"],
+              ["rates", "نرخ ارز"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => switchTab(id)}
+              className={`rounded-lg px-2 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
+                tab === id
+                  ? "bg-white text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </nav>
+
+        {displayCurrency.isFallbackMissingRate && !ratesQuery.isLoading && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+          >
+            <span>
+              نرخ تبدیل برای {displayCurrency.requestedCurrency} ثبت نشده است؛
+              نمایش به تومان بازگشت.
+            </span>
+            <button
+              type="button"
+              onClick={() => switchTab("rates")}
+              className="font-bold text-amber-950 underline"
+            >
+              ثبت نرخ
+            </button>
+          </div>
+        )}
+
+        {displayCurrency.isStaleRate && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+          >
+            <span>
+              هشدار: نرخ {displayCurrency.effectiveCurrency} بیش از ۷ روز پیش
+              به‌روزرسانی شده است.
+            </span>
+            <button
+              type="button"
+              onClick={() => switchTab("rates")}
+              className="font-bold text-amber-950 underline"
+            >
+              به‌روزرسانی نرخ
+            </button>
+          </div>
+        )}
+
+        {isForeignDisplay && (
+          <p className="text-[11px] text-slate-500">
+            نمایش به {displayCurrency.effectiveCurrency} (مبالغ تاریخی با نرخ
+            فعلی تبدیل می‌شوند).
+          </p>
+        )}
       </header>
 
       <main>
         {tab === "quick-add" ? (
-          <QuickAddPage unit={unit} />
+          <QuickAddPage displayCurrency={displayCurrency} />
         ) : tab === "table" ? (
-          <TablePage unit={unit} />
+          <TablePage displayCurrency={displayCurrency} />
         ) : tab === "dashboard" ? (
           <DashboardPage
-            unit={unit}
+            displayCurrency={displayCurrency}
             onGoToQuickAdd={() => switchTab("quick-add")}
           />
+        ) : tab === "debts" ? (
+          <DebtsPage displayCurrency={displayCurrency} />
         ) : (
-          <DebtsPage unit={unit} />
+          <RatesPage
+            ratesData={ratesQuery.data}
+            isLoading={ratesQuery.isLoading}
+            activeCurrency={requestedCurrency}
+            onSelectDisplayCurrency={selectDisplayCurrency}
+          />
         )}
       </main>
     </div>

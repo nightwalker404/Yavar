@@ -34,14 +34,65 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows quick add and toggles Toman/Rial when authenticated", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  it("switches display currency, warns on stale/missing rates, and navigates tabs", async () => {
+    let savedCurrency = "TOMAN";
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+
       if (url.endsWith("/auth/me")) {
         return {
           ok: true,
           status: 200,
           json: async () => ({ id: 1, username: "ali" }),
+        } as Response;
+      }
+      if (url.endsWith("/settings") && method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ display_currency: savedCurrency }),
+        } as Response;
+      }
+      if (url.endsWith("/settings") && method === "PATCH") {
+        const body = JSON.parse(String(init?.body)) as {
+          display_currency: string;
+        };
+        savedCurrency = body.display_currency;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ display_currency: savedCurrency }),
+        } as Response;
+      }
+      if (url.endsWith("/rates")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            starter_currencies: [
+              "USD",
+              "EUR",
+              "GBP",
+              "AED",
+              "TRY",
+              "CAD",
+              "CNY",
+              "JPY",
+            ],
+            sources: [{ name: "manual", supports_auto_fetch: false }],
+            items: [
+              {
+                id: 1,
+                currency_code: "USD",
+                rial_per_unit_x10000: 7_000_000_000,
+                source: "manual",
+                updated_at: "2026-11-01T00:00:00Z",
+                is_stale: true,
+              },
+            ],
+          }),
         } as Response;
       }
       if (url.includes("/tags")) {
@@ -51,21 +102,53 @@ describe("App", () => {
           json: async () => [],
         } as Response;
       }
+      if (url.includes("/debts")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [],
+            total_debt_rial: 0,
+            total_paid_rial: 0,
+            total_remaining_rial: 0,
+            active_count: 0,
+            paid_off_count: 0,
+          }),
+        } as Response;
+      }
       return {
         ok: true,
         status: 200,
-        json: async () => ({ items: [], total: 0 }),
+        json: async () => ({
+          items: [],
+          total: 0,
+          summary: {
+            total_income_rial: 0,
+            total_expense_rial: 0,
+            net_rial: 0,
+          },
+        }),
       } as Response;
     });
 
     renderApp();
 
-    const unitBtn = await screen.findByRole("button", { name: /واحد: تومان/ });
-    expect(unitBtn).toBeInTheDocument();
+    const currencySelect = await screen.findByLabelText("واحد نمایش");
+    expect(currencySelect).toHaveValue("TOMAN");
 
-    fireEvent.click(unitBtn);
+    // Stale USD rate triggers warning + historical-rate note
+    fireEvent.change(currencySelect, { target: { value: "USD" } });
     expect(
-      screen.getByRole("button", { name: /واحد: ریال/ })
+      await screen.findByText(/نرخ USD بیش از ۷ روز پیش/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/مبالغ تاریخی با نرخ فعلی تبدیل می‌شوند/)
+    ).toBeInTheDocument();
+
+    // Missing EUR rate falls back to TOMAN with message
+    fireEvent.change(currencySelect, { target: { value: "EUR" } });
+    expect(
+      await screen.findByText(/نرخ تبدیل برای EUR ثبت نشده است/)
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "تراکنش‌ها" }));
@@ -76,5 +159,8 @@ describe("App", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "بدهی‌ها" }));
     expect(await screen.findByText("مجموع مانده بدهی‌ها")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "نرخ ارز" }));
+    expect(await screen.findByText("نرخ‌های تبدیل دستی")).toBeInTheDocument();
   });
 });

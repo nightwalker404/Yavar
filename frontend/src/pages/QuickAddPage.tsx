@@ -18,17 +18,20 @@ import {
   toDateTimeLocalValue,
 } from "../lib/jalali";
 import {
+  formatDisplayAmount,
   formatMoney,
+  rialToDisplayInputUnit,
   tryParseMoneyToRial,
-  type CurrencyUnit,
+  type ActiveDisplayCurrency,
   type TransactionType,
 } from "../lib/money";
 
 interface QuickAddPageProps {
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
 }
 
-export function QuickAddPage({ unit }: QuickAddPageProps) {
+export function QuickAddPage({ displayCurrency }: QuickAddPageProps) {
+  const unit = rialToDisplayInputUnit(displayCurrency);
   const queryClient = useQueryClient();
   const amountInputRef = useRef<HTMLInputElement>(null);
   const noteInputRef = useRef<HTMLInputElement>(null);
@@ -211,11 +214,14 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
               {parsedPreview?.ok &&
                 parsedPreview.amountRial <= MAX_AMOUNT_RIAL && (
                   <span className="text-slate-500">
-                    {formatMoney(
-                      parsedPreview.amountRial,
-                      unit === "toman" ? "rial" : "toman",
-                      { showUnit: true }
-                    )}
+                    {displayCurrency.effectiveCurrency === "TOMAN" ||
+                    displayCurrency.effectiveCurrency === "IRR"
+                      ? formatMoney(
+                          parsedPreview.amountRial,
+                          unit === "toman" ? "rial" : "toman",
+                          { showUnit: true }
+                        )
+                      : `≈ ${formatDisplayAmount(parsedPreview.amountRial, displayCurrency)}`}
                   </span>
                 )}
             </label>
@@ -440,10 +446,10 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
                         : "text-rose-700"
                     }`}
                   >
-                    {formatMoney(tx.amount_rial, unit, {
+                    {formatDisplayAmount(tx.amount_rial, displayCurrency, {
                       showUnit: true,
                       type: tx.type,
-                      showPlusForIncome: true,
+                      showPlus: true,
                     })}
                   </span>
                   <button

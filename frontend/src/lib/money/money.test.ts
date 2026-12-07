@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  convertRialToCurrencyNumber,
+  formatDisplayAmount,
   formatMoney,
   formatSignedMoney,
+  getCurrencyDecimals,
   parseMoneyToRial,
+  parseRateToX10000,
+  rateX10000ToInputString,
+  resolveDisplayCurrency,
   rialToInputString,
   tryParseMoneyToRial,
 } from "./index";
@@ -82,5 +88,79 @@ describe("money", () => {
     expect(rialToInputString(125, "toman")).toBe("12.5");
     expect(rialToInputString(125000, "toman")).toBe("12500");
     expect(rialToInputString(125, "rial")).toBe("125");
+  });
+
+  it("handles currency decimals (JPY 0, USD 2, KWD 3), scaling x10,000, and Intl formatting", () => {
+    expect(getCurrencyDecimals("JPY")).toBe(0);
+    expect(getCurrencyDecimals("USD")).toBe(2);
+    expect(getCurrencyDecimals("KWD")).toBe(3);
+
+    expect(parseRateToX10000("700٬000")).toBe(7_000_000_000);
+    expect(parseRateToX10000("4650.25")).toBe(46_502_500);
+    expect(rateX10000ToInputString(46_502_500)).toBe("4650.25");
+    expect(() => parseRateToX10000("1.12345")).toThrow();
+
+    // Exact BigInt conversion even near max allowed 10^12 Rial
+    expect(
+      convertRialToCurrencyNumber(1_000_000_000_000, 10_000_000_000, 2)
+    ).toBe(1_000_000);
+
+    const usdDisplay = resolveDisplayCurrency("USD", [
+      {
+        id: 1,
+        currency_code: "USD",
+        rial_per_unit_x10000: 7_000_000_000,
+        source: "manual",
+        updated_at: "2026-12-01T00:00:00Z",
+        is_stale: false,
+      },
+    ]);
+    expect(formatDisplayAmount(7_000_000, usdDisplay)).toContain("۱۰٫۰۰");
+    expect(
+      formatDisplayAmount(7_000_000, usdDisplay, { type: "expense" })
+    ).toMatch(/^-/);
+
+    const jpyDisplay = resolveDisplayCurrency("JPY", [
+      {
+        id: 2,
+        currency_code: "JPY",
+        rial_per_unit_x10000: 46_500_000,
+        source: "manual",
+        updated_at: "2026-12-01T00:00:00Z",
+        is_stale: false,
+      },
+    ]);
+    expect(formatDisplayAmount(465_000, jpyDisplay)).not.toContain("٫");
+
+    const kwdDisplay = resolveDisplayCurrency("KWD", [
+      {
+        id: 3,
+        currency_code: "KWD",
+        rial_per_unit_x10000: 22_000_000_000,
+        source: "manual",
+        updated_at: "2026-12-01T00:00:00Z",
+        is_stale: false,
+      },
+    ]);
+    expect(formatDisplayAmount(2_200_000, kwdDisplay)).toContain("۱٫۰۰۰");
+  });
+
+  it("falls back to TOMAN on missing rate and flags stale rates", () => {
+    const missing = resolveDisplayCurrency("EUR", []);
+    expect(missing.effectiveCurrency).toBe("TOMAN");
+    expect(missing.isFallbackMissingRate).toBe(true);
+
+    const stale = resolveDisplayCurrency("USD", [
+      {
+        id: 1,
+        currency_code: "USD",
+        rial_per_unit_x10000: 7_000_000_000,
+        source: "manual",
+        updated_at: "2026-11-01T00:00:00Z",
+        is_stale: true,
+      },
+    ]);
+    expect(stale.effectiveCurrency).toBe("USD");
+    expect(stale.isStaleRate).toBe(true);
   });
 });

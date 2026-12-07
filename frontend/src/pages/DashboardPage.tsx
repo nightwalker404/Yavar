@@ -24,11 +24,7 @@ import {
   shiftJalaliMonth,
   type JalaliMonth,
 } from "../lib/jalali";
-import {
-  formatMoney,
-  formatSignedMoney,
-  type CurrencyUnit,
-} from "../lib/money";
+import { formatDisplayAmount, type ActiveDisplayCurrency } from "../lib/money";
 import { toPersianDigits } from "../lib/normalize";
 import {
   buildDailySpendSeries,
@@ -41,7 +37,7 @@ import {
 } from "../lib/reports";
 
 interface DashboardPageProps {
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
   onGoToQuickAdd: () => void;
 }
 
@@ -52,11 +48,11 @@ function formatPercentPersian(value: number): string {
 function DailyTooltip({
   active,
   payload,
-  unit,
+  displayCurrency,
 }: {
   active?: boolean;
   payload?: Array<{ payload: DailyChartPoint }>;
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
 }) {
   if (!active || !payload?.length) return null;
   const item = payload[0].payload;
@@ -64,7 +60,9 @@ function DailyTooltip({
     <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-md">
       <div className="font-medium text-slate-700">{item.fullLabel}</div>
       <div dir="ltr" className="mt-0.5 font-bold text-rose-700 tabular-nums">
-        {formatMoney(item.amountRial, unit, { showUnit: true })}
+        {formatDisplayAmount(item.amountRial, displayCurrency, {
+          showUnit: true,
+        })}
       </div>
     </div>
   );
@@ -73,11 +71,11 @@ function DailyTooltip({
 function MonthlyTooltip({
   active,
   payload,
-  unit,
+  displayCurrency,
 }: {
   active?: boolean;
   payload?: Array<{ payload: MonthlyBarPoint }>;
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
 }) {
   if (!active || !payload?.length) return null;
   const item = payload[0].payload;
@@ -87,13 +85,17 @@ function MonthlyTooltip({
       <div className="flex items-center justify-between gap-3 text-emerald-700">
         <span>درآمد:</span>
         <span dir="ltr" className="font-bold tabular-nums">
-          {formatMoney(item.incomeRial, unit, { showUnit: true })}
+          {formatDisplayAmount(item.incomeRial, displayCurrency, {
+            showUnit: true,
+          })}
         </span>
       </div>
       <div className="flex items-center justify-between gap-3 text-rose-700">
         <span>هزینه:</span>
         <span dir="ltr" className="font-bold tabular-nums">
-          {formatMoney(item.expenseRial, unit, { showUnit: true })}
+          {formatDisplayAmount(item.expenseRial, displayCurrency, {
+            showUnit: true,
+          })}
         </span>
       </div>
     </div>
@@ -103,11 +105,11 @@ function MonthlyTooltip({
 function DonutTooltip({
   active,
   payload,
-  unit,
+  displayCurrency,
 }: {
   active?: boolean;
   payload?: Array<{ payload: DonutSlice }>;
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
 }) {
   if (!active || !payload?.length) return null;
   const item = payload[0].payload;
@@ -117,13 +119,18 @@ function DonutTooltip({
         {item.name} ({formatPercentPersian(item.percent)})
       </div>
       <div dir="ltr" className="mt-0.5 font-bold text-slate-900 tabular-nums">
-        {formatMoney(item.amountRial, unit, { showUnit: true })}
+        {formatDisplayAmount(item.amountRial, displayCurrency, {
+          showUnit: true,
+        })}
       </div>
     </div>
   );
 }
 
-export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
+export function DashboardPage({
+  displayCurrency,
+  onGoToQuickAdd,
+}: DashboardPageProps) {
   const [selectedMonth, setSelectedMonth] = useState<JalaliMonth>(() =>
     getCurrentJalaliMonth()
   );
@@ -185,15 +192,16 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
             selectedMonth.jy,
             selectedMonth.jm,
             report.daily_spend,
-            unit
+            displayCurrency
           )
         : [],
-    [report, selectedMonth.jy, selectedMonth.jm, unit]
+    [report, selectedMonth.jy, selectedMonth.jm, displayCurrency]
   );
 
   const monthlyBars = useMemo(
-    () => (report ? buildMonthlyBarSeries(report.monthly_bars, unit) : []),
-    [report, unit]
+    () =>
+      report ? buildMonthlyBarSeries(report.monthly_bars, displayCurrency) : [],
+    [report, displayCurrency]
   );
 
   const prevMonthTitle = formatJalaliMonthTitle(
@@ -283,9 +291,13 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                 dir="ltr"
                 className="mt-1 block text-base font-bold text-rose-700 tabular-nums"
               >
-                {formatMoney(report.total_expense_rial, unit, {
-                  showUnit: true,
-                })}
+                {formatDisplayAmount(
+                  report.total_expense_rial,
+                  displayCurrency,
+                  {
+                    showUnit: true,
+                  }
+                )}
               </span>
             </div>
 
@@ -295,9 +307,13 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                 dir="ltr"
                 className="mt-1 block text-base font-bold text-emerald-700 tabular-nums"
               >
-                {formatMoney(report.total_income_rial, unit, {
-                  showUnit: true,
-                })}
+                {formatDisplayAmount(
+                  report.total_income_rial,
+                  displayCurrency,
+                  {
+                    showUnit: true,
+                  }
+                )}
               </span>
             </div>
 
@@ -307,8 +323,9 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                 dir="ltr"
                 className="mt-1 block text-base font-bold text-slate-900 tabular-nums"
               >
-                {formatSignedMoney(report.net_rial, unit, {
+                {formatDisplayAmount(report.net_rial, displayCurrency, {
                   showUnit: true,
+                  signed: true,
                   showPlus: true,
                 })}
               </span>
@@ -322,9 +339,13 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                 dir="ltr"
                 className="mt-1 block text-base font-bold text-slate-900 tabular-nums"
               >
-                {formatMoney(report.daily_average_rial, unit, {
-                  showUnit: true,
-                })}
+                {formatDisplayAmount(
+                  report.daily_average_rial,
+                  displayCurrency,
+                  {
+                    showUnit: true,
+                  }
+                )}
               </span>
             </div>
 
@@ -358,10 +379,10 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                           : "text-slate-700"
                     }`}
                   >
-                    {formatSignedMoney(
+                    {formatDisplayAmount(
                       report.previous_period.expense_change_rial,
-                      unit,
-                      { showUnit: true, showPlus: true }
+                      displayCurrency,
+                      { showUnit: true, signed: true, showPlus: true }
                     )}
                   </div>
                   <p className="text-xs text-slate-500">
@@ -418,7 +439,10 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                           dir="ltr"
                           className="font-bold text-slate-900 tabular-nums"
                         >
-                          {formatMoney(item.amount_rial, unit)}
+                          {formatDisplayAmount(
+                            item.amount_rial,
+                            displayCurrency
+                          )}
                         </span>
                       </span>
                     </li>
@@ -463,7 +487,7 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                         dir="ltr"
                         className="shrink-0 font-bold text-rose-700 tabular-nums"
                       >
-                        {formatMoney(tx.amount_rial, unit)}
+                        {formatDisplayAmount(tx.amount_rial, displayCurrency)}
                       </span>
                     </li>
                   ))}
@@ -502,7 +526,11 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                             <Cell key={slice.key} fill={slice.color} />
                           ))}
                         </Pie>
-                        <Tooltip content={<DonutTooltip unit={unit} />} />
+                        <Tooltip
+                          content={
+                            <DonutTooltip displayCurrency={displayCurrency} />
+                          }
+                        />
                       </PieChart>
                     </ResponsiveContainer>
                   </div>
@@ -557,9 +585,18 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                         orientation="right"
                         width={68}
                         tick={{ fontSize: 11, fill: "#475569" }}
-                        tickFormatter={formatPersianAxisTick}
+                        tickFormatter={(v: number) =>
+                          formatPersianAxisTick(
+                            v,
+                            displayCurrency.effectiveCurrency
+                          )
+                        }
                       />
-                      <Tooltip content={<DailyTooltip unit={unit} />} />
+                      <Tooltip
+                        content={
+                          <DailyTooltip displayCurrency={displayCurrency} />
+                        }
+                      />
                       <Line
                         type="monotone"
                         dataKey="displayValue"
@@ -609,9 +646,18 @@ export function DashboardPage({ unit, onGoToQuickAdd }: DashboardPageProps) {
                     orientation="right"
                     width={68}
                     tick={{ fontSize: 11, fill: "#475569" }}
-                    tickFormatter={formatPersianAxisTick}
+                    tickFormatter={(v: number) =>
+                      formatPersianAxisTick(
+                        v,
+                        displayCurrency.effectiveCurrency
+                      )
+                    }
                   />
-                  <Tooltip content={<MonthlyTooltip unit={unit} />} />
+                  <Tooltip
+                    content={
+                      <MonthlyTooltip displayCurrency={displayCurrency} />
+                    }
+                  />
                   <Bar
                     dataKey="incomeDisplay"
                     name="درآمد"

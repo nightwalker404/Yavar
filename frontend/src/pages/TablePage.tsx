@@ -24,16 +24,16 @@ import {
   jalaliMonthRange,
 } from "../lib/jalali";
 import {
-  formatMoney,
-  formatSignedMoney,
+  formatDisplayAmount,
+  rialToDisplayInputUnit,
   tryParseMoneyToRial,
-  type CurrencyUnit,
+  type ActiveDisplayCurrency,
   type TransactionType,
 } from "../lib/money";
 import { toPersianDigits } from "../lib/normalize";
 
 interface TablePageProps {
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
 }
 
 type SortOrder = NonNullable<ListTransactionsParams["sort"]>;
@@ -42,7 +42,8 @@ type PeriodMode = "all" | "custom" | `${number}-${number}`;
 
 const PAGE_SIZE = 50;
 
-export function TablePage({ unit }: TablePageProps) {
+export function TablePage({ displayCurrency }: TablePageProps) {
+  const unit = rialToDisplayInputUnit(displayCurrency);
   const queryClient = useQueryClient();
 
   const [period, setPeriod] = useState<PeriodMode>("all");
@@ -585,11 +586,15 @@ export function TablePage({ unit }: TablePageProps) {
                               : "text-rose-700"
                           }`}
                         >
-                          {formatMoney(tx.amount_rial, unit, {
-                            showUnit: true,
-                            type: tx.type,
-                            showPlusForIncome: true,
-                          })}
+                          {formatDisplayAmount(
+                            tx.amount_rial,
+                            displayCurrency,
+                            {
+                              showUnit: true,
+                              type: tx.type,
+                              showPlus: true,
+                            }
+                          )}
                         </span>
                       </td>
                       <td className="max-w-xs truncate px-4 py-3 text-xs text-slate-600">
@@ -618,26 +623,35 @@ export function TablePage({ unit }: TablePageProps) {
                         <span className="text-emerald-700">
                           درآمد:{" "}
                           <span dir="ltr" className="font-bold tabular-nums">
-                            {formatMoney(summary.total_income_rial, unit, {
-                              showUnit: true,
-                            })}
+                            {formatDisplayAmount(
+                              summary.total_income_rial,
+                              displayCurrency,
+                              { showUnit: true }
+                            )}
                           </span>
                         </span>
                         <span className="text-rose-700">
                           هزینه:{" "}
                           <span dir="ltr" className="font-bold tabular-nums">
-                            {formatMoney(summary.total_expense_rial, unit, {
-                              showUnit: true,
-                            })}
+                            {formatDisplayAmount(
+                              summary.total_expense_rial,
+                              displayCurrency,
+                              { showUnit: true }
+                            )}
                           </span>
                         </span>
                         <span className="text-slate-900">
                           خالص:{" "}
                           <span dir="ltr" className="font-bold tabular-nums">
-                            {formatSignedMoney(summary.net_rial, unit, {
-                              showUnit: true,
-                              showPlus: true,
-                            })}
+                            {formatDisplayAmount(
+                              summary.net_rial,
+                              displayCurrency,
+                              {
+                                showUnit: true,
+                                signed: true,
+                                showPlus: true,
+                              }
+                            )}
                           </span>
                         </span>
                       </div>
@@ -703,10 +717,10 @@ export function TablePage({ unit }: TablePageProps) {
                             : "text-rose-700"
                         }`}
                       >
-                        {formatMoney(tx.amount_rial, unit, {
+                        {formatDisplayAmount(tx.amount_rial, displayCurrency, {
                           showUnit: true,
                           type: tx.type,
-                          showPlusForIncome: true,
+                          showPlus: true,
                         })}
                       </span>
                       <RowActionMenu
@@ -734,7 +748,10 @@ export function TablePage({ unit }: TablePageProps) {
                     dir="ltr"
                     className="font-bold text-emerald-700 tabular-nums"
                   >
-                    {formatMoney(summary.total_income_rial, unit)}
+                    {formatDisplayAmount(
+                      summary.total_income_rial,
+                      displayCurrency
+                    )}
                   </span>
                 </div>
                 <div>
@@ -743,7 +760,10 @@ export function TablePage({ unit }: TablePageProps) {
                     dir="ltr"
                     className="font-bold text-rose-700 tabular-nums"
                   >
-                    {formatMoney(summary.total_expense_rial, unit)}
+                    {formatDisplayAmount(
+                      summary.total_expense_rial,
+                      displayCurrency
+                    )}
                   </span>
                 </div>
                 <div>
@@ -752,7 +772,8 @@ export function TablePage({ unit }: TablePageProps) {
                     dir="ltr"
                     className="font-bold text-slate-900 tabular-nums"
                   >
-                    {formatSignedMoney(summary.net_rial, unit, {
+                    {formatDisplayAmount(summary.net_rial, displayCurrency, {
+                      signed: true,
                       showPlus: true,
                     })}
                   </span>
