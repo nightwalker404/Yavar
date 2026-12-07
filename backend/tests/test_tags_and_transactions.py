@@ -309,3 +309,30 @@ def test_table_filters_normalized_search_pagination_and_summary(
         "total_expense_rial": 450_000,
         "net_rial": -450_000,
     }
+
+
+def test_export_transactions_csv(client: TestClient, db_session: Session) -> None:
+    _login_as(client, db_session, "ali")
+    food_id = client.post("/tags", headers=CSRF, json={"name": "غذا"}).json()["id"]
+    client.post(
+        "/transactions",
+        headers=CSRF,
+        json={
+            "type": "expense",
+            "amount_rial": 125,
+            "primary_tag_id": food_id,
+            "occurred_at": "2025-10-01T10:00:00Z",
+            "note": "=SUM(A1:A2)",
+        },
+    )
+
+    csv_res = client.get("/transactions/export")
+    assert csv_res.status_code == 200
+    assert "text/csv" in csv_res.headers["content-type"]
+    assert "yavar-transactions.csv" in csv_res.headers["content-disposition"]
+
+    text = csv_res.content.decode("utf-8-sig")
+    lines = text.strip().splitlines()
+    assert lines[0].startswith("id,type,amount_rial,amount_toman,primary_tag")
+    assert "125,12.5,غذا" in lines[1]
+    assert "'=SUM(A1:A2)" in lines[1]

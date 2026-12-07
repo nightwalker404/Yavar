@@ -53,7 +53,8 @@ def _mount_frontend(app: FastAPI) -> None:
                 if rel:
                     candidate = (dist_dir / rel).resolve()
                     if candidate.is_relative_to(dist_dir) and candidate.is_file():
-                        return FileResponse(candidate)
+                        headers = {"Cache-Control": "no-cache"} if rel == "sw.js" else None
+                        return FileResponse(candidate, headers=headers)
                 accept = request.headers.get("accept", "").lower()
                 if (path == "/" or "text/html" in accept) and index_file.is_file():
                     return FileResponse(index_file)
