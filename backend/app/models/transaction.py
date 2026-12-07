@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base, utcnow
 
 if TYPE_CHECKING:
+    from app.models.debt import Debt
     from app.models.tag import Tag
 
 MAX_AMOUNT_RIAL = 1_000_000_000_000
@@ -59,6 +60,9 @@ class Transaction(Base):
     )
     local_date: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    debt_id: Mapped[int | None] = mapped_column(
+        ForeignKey("debts.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -71,3 +75,4 @@ class Transaction(Base):
 
     primary_tag: Mapped["Tag"] = relationship(foreign_keys=[primary_tag_id])
     extra_tags: Mapped[list["Tag"]] = relationship(secondary="transaction_tags")
+    debt: Mapped["Debt | None"] = relationship(foreign_keys=[debt_id])
