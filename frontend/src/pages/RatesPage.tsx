@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { deleteRate, upsertRate, type RatesListResponse } from "../lib/api";
+import {
+  deleteRate,
+  syncRates,
+  upsertRate,
+  type RatesListResponse,
+} from "../lib/api";
 import { formatJalaliDate } from "../lib/jalali";
 import {
   formatMoney,
@@ -9,6 +14,7 @@ import {
   rateX10000ToInputString,
   type ExchangeRateItem,
 } from "../lib/money";
+import { toPersianDigits } from "../lib/normalize";
 
 interface RatesPageProps {
   ratesData: RatesListResponse | undefined;
@@ -17,6 +23,11 @@ interface RatesPageProps {
   onSelectDisplayCurrency: (code: string) => void;
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  market_ir: "بازار آزاد ایران (تتر والکس + نرخ جهانی)",
+  er_api: "نرخ بین‌المللی (ExchangeRate API)",
+  manual: "دستی",
+};
 const CURRENCY_LABELS: Record<string, string> = {
   USD: "دلار آمریکا",
   EUR: "یورو",
@@ -108,7 +119,8 @@ function RateRow({
           <div className="flex items-center gap-2 text-xs text-slate-500">
             {rate && (
               <span>
-                به‌روزرسانی: {formatJalaliDate(rate.updated_at)} ({rate.source})
+                به‌روزرسانی: {formatJalaliDate(rate.updated_at)} (
+                {SOURCE_LABELS[rate.source] ?? rate.source})
               </span>
             )}
             {rate && (
@@ -191,6 +203,41 @@ export function RatesPage({
   const [customCode, setCustomCode] = useState("");
   const [customRateRaw, setCustomRateRaw] = useState("");
   const [customError, setCustomError] = useState<string | null>(null);
+  const [selectedSource, setSelectedSource] = useState<string>("");
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const autoSources = (ratesData?.sources ?? []).filter(
+    (src) => src.supports_auto_fetch
+  );
+  const effectiveSource = autoSources.some((src) => src.name === selectedSource)
+    ? selectedSource
+    : (autoSources[0]?.name ?? "");
+
+  const syncMutation = useMutation({
+    mutationFn: ({
+      source,
+      currency_codes,
+    }: {
+      source: string;
+      currency_codes: string[];
+    }) => syncRates({ source, currency_codes }),
+    onSuccess: (updated) => {
+      setSyncError(null);
+      setSyncNotice(
+        `${toPersianDigits(updated.length)} نرخ از API با موفقیت به‌روزرسانی شد.`
+      );
+      void queryClient.invalidateQueries({ queryKey: ["rates"] });
+    },
+    onError: (err) => {
+      setSyncNotice(null);
+      setSyncError(
+        err instanceof Error
+          ? err.message
+          : "خطا در دریافت خودکار نرخ‌ها از API"
+      );
+    },
+  });
 
   const addCustomMutation = useMutation({
     mutationFn: ({ code, scaled }: { code: string; scaled: number }) =>
@@ -248,13 +295,67 @@ export function RatesPage({
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-20">
       <section className="rounded-2xl border border-slate-200 bg-white p-4 text-xs text-slate-600 shadow-2xs">
-        <p className="font-bold text-slate-900">نرخ‌های تبدیل دستی</p>
+        <p className="font-bold text-slate-900">دریافت خودکار نرخ ارز از API</p>
         <p className="mt-1">
           تبدیل ارز فقط برای نمایش است و مبالغ در پایگاه داده همیشه به صورت ریال
-          صحیح باقی می‌مانند. تراکنش‌های قدیمی نیز با نرخ فعلی نمایش داده
-          می‌شوند.
+          صحیح باقی می‌مانند. با انتخاب منبع API، قیمت ارزها به‌صورت خودکار و
+          شبانه همگام‌سازی می‌شوند.
         </p>
+
+        {autoSources.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <select
+              aria-label="منبع نرخ خودکار"
+              value={effectiveSource}
+              onChange={(e) => {
+                setSelectedSource(e.target.value);
+                setSyncNotice(null);
+                setSyncError(null);
+              }}
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+            >
+              {autoSources.map((src) => (
+                <option key={src.name} value={src.name}>
+                  {SOURCE_LABELS[src.name] ?? src.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={syncMutation.isPending || !effectiveSource}
+              onClick={() =>
+                syncMutation.mutate({
+                  source: effectiveSource,
+                  currency_codes: allCodes,
+                })
+              }
+              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {syncMutation.isPending
+                ? "در حال دریافت..."
+                : "دریافت خودکار نرخ‌ها"}
+            </button>
+          </div>
+        )}
+
+        {syncNotice && (
+          <p
+            role="status"
+            className="mt-2 text-xs font-medium text-emerald-700"
+          >
+            {syncNotice}
+          </p>
+        )}
+        {syncError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-rose-700">
+            {syncError}
+          </p>
+        )}
       </section>
+
+      <h2 className="px-1 text-xs font-bold text-slate-600">
+        نرخ‌های تبدیل دستی
+      </h2>
 
       <ul className="space-y-3">
         {allCodes.map((code) => {

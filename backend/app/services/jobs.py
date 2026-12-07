@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db import ensure_utc, utcnow
+from app.models.exchange_rate import STARTER_CURRENCIES, ExchangeRate
 from app.models.job import Job
 from app.models.user import User
 from app.services.dates import (
@@ -18,8 +19,13 @@ from app.services.dates import (
     tehran_jalali_date,
 )
 from app.services.insights import recompute_insights_for_user
+from app.services.rates import (
+    get_rate_provider_registry,
+    sync_user_rates_from_provider,
+)
 
 JOB_TYPE_RECOMPUTE_INSIGHTS = "recompute_insights"
+JOB_TYPE_SYNC_RATES = "sync_rates"
 
 _LOGGER = logging.getLogger("yavar.worker")
 JobHandler = Callable[[async_sessionmaker[AsyncSession], Job], Awaitable[None]]
@@ -41,8 +47,27 @@ async def _handle_recompute_insights(
         await db.commit()
 
 
+async def _handle_sync_rates(
+    db_factory: async_sessionmaker[AsyncSession],
+    job: Job,
+) -> None:
+    payload = job.payload or {}
+    user_id = int(payload["user_id"])
+    source = str(payload.get("source") or get_settings().default_rate_source)
+    provider = get_rate_provider_registry().get(source)
+    if provider is None or not provider.supports_auto_fetch:
+        raise ValueError(f"Auto-fetch rate provider unavailable: {source!r}")
+
+    raw_codes = payload.get("currency_codes")
+    codes = [str(c) for c in raw_codes] if isinstance(raw_codes, list) else list(STARTER_CURRENCIES)
+    async with db_factory() as db:
+        await sync_user_rates_from_provider(db, user_id=user_id, provider=provider, codes=codes)
+        await db.commit()
+
+
 DEFAULT_JOB_HANDLERS: dict[str, JobHandler] = {
     JOB_TYPE_RECOMPUTE_INSIGHTS: _handle_recompute_insights,
+    JOB_TYPE_SYNC_RATES: _handle_sync_rates,
 }
 
 
@@ -200,6 +225,91 @@ async def ensure_nightly_insights_jobs(
             )
             db.add(job)
             created.append(job)
+
+    if created:
+        await db.flush()
+    return created
+
+
+async def ensure_nightly_rate_sync_jobs(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    nightly_hour_tehran: int | None = None,
+    source: str | None = None,
+) -> list[Job]:
+    """Ensure live exchange rates are synced once per Tehran calendar day after target hour."""
+    ref_now = ensure_utc(now) if now is not None else utcnow()
+    settings = get_settings()
+    target_hour = (
+        settings.insights_nightly_hour_tehran
+        if nightly_hour_tehran is None
+        else nightly_hour_tehran
+    )
+    tehran_now = ref_now.astimezone(TEHRAN_TZ)
+    if tehran_now.hour < target_hour:
+        return []
+
+    rate_source = settings.default_rate_source if source is None else source
+    provider = get_rate_provider_registry().get(rate_source)
+    if provider is None or not provider.supports_auto_fetch:
+        return []
+
+    nightly_date = tehran_now.date().isoformat()
+    day_start_tehran = tehran_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    recent_syncs = (
+        await db.scalars(
+            select(Job).where(
+                Job.type == JOB_TYPE_SYNC_RATES,
+                Job.created_at >= day_start_tehran,
+            )
+        )
+    ).all()
+    scheduled_keys = {
+        job.dedup_key
+        for job in recent_syncs
+        if isinstance(job.payload, dict) and job.payload.get("nightly_date") == nightly_date
+    }
+
+    user_ids = (await db.scalars(select(User.id).order_by(User.id.asc()))).all()
+    created: list[Job] = []
+    for uid in user_ids:
+        dedup_key = f"{JOB_TYPE_SYNC_RATES}:{uid}"
+        if dedup_key in scheduled_keys:
+            continue
+        existing_pending = await db.scalar(
+            select(Job).where(Job.dedup_key == dedup_key, Job.status == "pending").limit(1)
+        )
+        if existing_pending is not None:
+            continue
+
+        saved_codes = list(
+            (
+                await db.scalars(
+                    select(ExchangeRate.currency_code).where(ExchangeRate.user_id == uid)
+                )
+            ).all()
+        )
+        all_codes = sorted(set(STARTER_CURRENCIES).union(saved_codes))
+        job = Job(
+            type=JOB_TYPE_SYNC_RATES,
+            dedup_key=dedup_key,
+            payload={
+                "user_id": uid,
+                "source": rate_source,
+                "currency_codes": all_codes,
+                "trigger": "nightly",
+                "nightly_date": nightly_date,
+            },
+            status="pending",
+            attempts=0,
+            run_at=ref_now,
+            error=None,
+            created_at=ref_now,
+            updated_at=ref_now,
+        )
+        db.add(job)
+        created.append(job)
 
     if created:
         await db.flush()

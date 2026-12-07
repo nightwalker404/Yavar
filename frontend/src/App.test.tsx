@@ -175,4 +175,113 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "نرخ ارز" }));
     expect(await screen.findByText("نرخ‌های تبدیل دستی")).toBeInTheDocument();
   });
+
+  it("auto-fetches missing currency rate from API when switching currency", async () => {
+    let savedCurrency = "TOMAN";
+    let syncedRates: Array<{
+      id: number;
+      currency_code: string;
+      rial_per_unit_x10000: number;
+      source: string;
+      updated_at: string;
+      is_stale: boolean;
+    }> = [];
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+
+        if (url.endsWith("/auth/me")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ id: 1, username: "ali" }),
+          } as Response;
+        }
+        if (url.endsWith("/settings") && method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ display_currency: savedCurrency }),
+          } as Response;
+        }
+        if (url.endsWith("/settings") && method === "PATCH") {
+          const body = JSON.parse(String(init?.body)) as {
+            display_currency: string;
+          };
+          savedCurrency = body.display_currency;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ display_currency: savedCurrency }),
+          } as Response;
+        }
+        if (url.endsWith("/rates") && method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              starter_currencies: ["USD", "EUR"],
+              sources: [
+                { name: "market_ir", supports_auto_fetch: true },
+                { name: "manual", supports_auto_fetch: false },
+              ],
+              items: syncedRates,
+            }),
+          } as Response;
+        }
+        if (url.endsWith("/rates/sync") && method === "POST") {
+          syncedRates = [
+            {
+              id: 1,
+              currency_code: "USD",
+              rial_per_unit_x10000: 30_000_000_000,
+              source: "market_ir",
+              updated_at: new Date().toISOString(),
+              is_stale: false,
+            },
+          ];
+          return {
+            ok: true,
+            status: 200,
+            json: async () => syncedRates,
+          } as Response;
+        }
+        if (url.includes("/tags")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [],
+          } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [],
+            total: 0,
+            summary: {
+              total_income_rial: 0,
+              total_expense_rial: 0,
+              net_rial: 0,
+            },
+          }),
+        } as Response;
+      });
+
+    renderApp();
+
+    const currencySelect = await screen.findByLabelText("واحد نمایش");
+    fireEvent.change(currencySelect, { target: { value: "USD" } });
+
+    expect(
+      await screen.findByText(/نمایش به USD \(مبالغ تاریخی با نرخ فعلی تبدیل/)
+    ).toBeInTheDocument();
+
+    expect(
+      fetchSpy.mock.calls.some(([u]) => String(u).endsWith("/rates/sync"))
+    ).toBe(true);
+  });
 });
