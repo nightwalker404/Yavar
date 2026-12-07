@@ -245,6 +245,17 @@ export async function login(username: string, password: string): Promise<User> {
   return res.user;
 }
 
+export async function register(
+  username: string,
+  password: string
+): Promise<User> {
+  const res = await apiRequest<{ user: User }>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+  return res.user;
+}
+
 export function logout(): Promise<{ status: string }> {
   return apiRequest<{ status: string }>("/auth/logout", {
     method: "POST",

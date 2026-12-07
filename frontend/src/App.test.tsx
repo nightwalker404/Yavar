@@ -20,18 +20,93 @@ describe("App", () => {
     window.localStorage.clear();
   });
 
-  it("shows login form when unauthenticated", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: false,
-      status: 401,
-      json: async () => ({ detail: "Not authenticated" }),
-    } as Response);
+  it("shows login form and supports self-registration when unauthenticated", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/auth/me")) {
+          return {
+            ok: false,
+            status: 401,
+            json: async () => ({ detail: "Not authenticated" }),
+          } as Response;
+        }
+        if (url.endsWith("/auth/register") && method === "POST") {
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({ user: { id: 9, username: "maryam" } }),
+          } as Response;
+        }
+        if (url.endsWith("/rates")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              starter_currencies: ["USD"],
+              sources: [{ name: "market_ir", supports_auto_fetch: true }],
+              items: [],
+            }),
+          } as Response;
+        }
+        if (url.endsWith("/settings")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ display_currency: "TOMAN" }),
+          } as Response;
+        }
+        if (url.includes("/tags")) {
+          return { ok: true, status: 200, json: async () => [] } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [],
+            total: 0,
+            summary: {
+              total_income_rial: 0,
+              total_expense_rial: 0,
+              net_rial: 0,
+            },
+          }),
+        } as Response;
+      });
 
     renderApp();
 
     expect(
       await screen.findByRole("button", { name: "ورود" })
     ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "ثبت‌نام" }));
+    fireEvent.change(screen.getByLabelText("نام کاربری"), {
+      target: { value: "maryam" },
+    });
+    fireEvent.change(screen.getByLabelText("رمز عبور"), {
+      target: { value: "secret123" },
+    });
+    fireEvent.change(screen.getByLabelText("تکرار رمز عبور"), {
+      target: { value: "mismatch" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ساخت حساب و ورود" }));
+
+    expect(
+      screen.getByText("رمز عبور و تکرار آن یکسان نیستند.")
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("تکرار رمز عبور"), {
+      target: { value: "secret123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ساخت حساب و ورود" }));
+
+    expect(await screen.findByText("maryam")).toBeInTheDocument();
+    expect(
+      fetchSpy.mock.calls.some(([u]) => String(u).endsWith("/auth/register"))
+    ).toBe(true);
   });
 
   it("switches display currency, warns on stale/missing rates, and navigates tabs", async () => {
