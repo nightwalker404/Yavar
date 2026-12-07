@@ -36,7 +36,14 @@ def test_alembic_upgrade_creates_users_and_sessions(tmp_path: Path) -> None:
     try:
         inspector = inspect(engine)
         tables = set(inspector.get_table_names())
-        assert {"users", "sessions", "alembic_version"}.issubset(tables)
+        assert {
+            "users",
+            "sessions",
+            "tags",
+            "transactions",
+            "transaction_tags",
+            "alembic_version",
+        }.issubset(tables)
     finally:
         engine.dispose()
 
