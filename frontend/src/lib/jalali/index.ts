@@ -5,7 +5,7 @@ import {
   toGregorian,
   toJalaali,
 } from "jalaali-js";
-import { toPersianDigits } from "../normalize";
+import { normalizeDigits, toPersianDigits } from "../normalize";
 
 export const TEHRAN_TIMEZONE = "Asia/Tehran";
 
@@ -272,4 +272,70 @@ export function jalaliMonthRange(jy: number, jm: number): JalaliMonthRange {
     localDateFrom: `${pad4(startG.gy)}-${pad2(startG.gm)}-${pad2(startG.gd)}`,
     localDateTo: `${pad4(lastG.gy)}-${pad2(lastG.gm)}-${pad2(lastG.gd)}`,
   };
+}
+
+export function parseJalaliDateInput(raw: string): JalaliDate | null {
+  const normalized = normalizeDigits(raw).trim();
+  if (!normalized) return null;
+  const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(normalized);
+  if (!match) return null;
+  const jy = Number(match[1]);
+  const jm = Number(match[2]);
+  const jd = Number(match[3]);
+  if (!jalaaliIsValidDate(jy, jm, jd)) return null;
+  return { jy, jm, jd };
+}
+
+export function jalaliDateRangeToUtc(
+  fromJalali?: string,
+  toJalali?: string
+): { fromUtc?: string; toUtc?: string; error?: string } {
+  let fromUtc: string | undefined;
+  let toUtc: string | undefined;
+
+  if (fromJalali && fromJalali.trim()) {
+    const parsedFrom = parseJalaliDateInput(fromJalali);
+    if (!parsedFrom) {
+      return { error: "تاریخ شروع نامعتبر است (مثال: ۱۴۰۴/۰۷/۰۱)" };
+    }
+    const g = toGregorian(parsedFrom.jy, parsedFrom.jm, parsedFrom.jd);
+    fromUtc = tehranWallClockToUtc(g.gy, g.gm, g.gd, 0, 0, 0, 0).toISOString();
+  }
+
+  if (toJalali && toJalali.trim()) {
+    const parsedTo = parseJalaliDateInput(toJalali);
+    if (!parsedTo) {
+      return { error: "تاریخ پایان نامعتبر است (مثال: ۱۴۰۴/۰۷/۳۰)" };
+    }
+    const g = toGregorian(parsedTo.jy, parsedTo.jm, parsedTo.jd);
+    const nextDay = new Date(Date.UTC(g.gy, g.gm - 1, g.gd + 1));
+    toUtc = tehranWallClockToUtc(
+      nextDay.getUTCFullYear(),
+      nextDay.getUTCMonth() + 1,
+      nextDay.getUTCDate(),
+      0,
+      0,
+      0,
+      0
+    ).toISOString();
+  }
+
+  return { fromUtc, toUtc };
+}
+
+export function getRecentJalaliMonths(
+  count = 12,
+  now: Date = new Date()
+): JalaliMonth[] {
+  const current = getCurrentJalaliMonth(now);
+  const months: JalaliMonth[] = [];
+  for (let i = 0; i < count; i += 1) {
+    months.push(shiftJalaliMonth(current.jy, current.jm, -i));
+  }
+  return months;
+}
+
+export function toDateTimeLocalValue(date: Date | string): string {
+  const d = toValidDate(date);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }

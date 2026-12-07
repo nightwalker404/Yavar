@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, StrictInt
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth.dependencies import get_current_user
@@ -71,15 +71,26 @@ class TransactionOut(BaseModel):
         )
 
 
+class TransactionListSummary(BaseModel):
+    total_income_rial: int
+    total_expense_rial: int
+    net_rial: int
+
+
 class TransactionListResponse(BaseModel):
     items: list[TransactionOut]
     total: int
+    summary: TransactionListSummary
 
 
 class TransactionDeleteResponse(BaseModel):
     status: str
     id: int
     deleted_at: datetime
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _normalize_note(note: str | None) -> str | None:
@@ -159,6 +170,9 @@ def list_transactions(
     to_utc: Annotated[datetime | None, Query()] = None,
     tx_type: Annotated[TransactionType | None, Query(alias="type")] = None,
     tag_id: Annotated[int | None, Query()] = None,
+    min_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
+    max_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     sort: Annotated[SortOrder, Query()] = "occurred_at_desc",
 ) -> TransactionListResponse:
     """List active transactions for the current user with filtering and sorting."""
@@ -179,8 +193,34 @@ def list_transactions(
                 Transaction.extra_tags.any(Tag.id == tag_id),
             )
         )
+    if min_amount is not None:
+        filters.append(Transaction.amount_rial >= min_amount)
+    if max_amount is not None:
+        filters.append(Transaction.amount_rial <= max_amount)
+    if q is not None:
+        clean_q = normalize_text(q)
+        if clean_q:
+            escaped_q = _escape_like(clean_q)
+            filters.append(Transaction.note.is_not(None))
+            filters.append(Transaction.note.ilike(f"%{escaped_q}%", escape="\\"))
 
-    total = db.scalar(select(func.count()).select_from(Transaction).where(*filters)) or 0
+    agg_row = db.execute(
+        select(
+            func.count(Transaction.id),
+            func.coalesce(
+                func.sum(case((Transaction.type == "income", Transaction.amount_rial), else_=0)),
+                0,
+            ),
+            func.coalesce(
+                func.sum(case((Transaction.type == "expense", Transaction.amount_rial), else_=0)),
+                0,
+            ),
+        ).where(*filters)
+    ).one()
+
+    total = int(agg_row[0] or 0)
+    total_income_rial = int(agg_row[1] or 0)
+    total_expense_rial = int(agg_row[2] or 0)
 
     order_clauses = {
         "occurred_at_desc": (Transaction.occurred_at.desc(), Transaction.id.desc()),
@@ -201,6 +241,11 @@ def list_transactions(
     return TransactionListResponse(
         items=[TransactionOut.from_orm_tx(row) for row in rows],
         total=total,
+        summary=TransactionListSummary(
+            total_income_rial=total_income_rial,
+            total_expense_rial=total_expense_rial,
+            net_rial=total_income_rial - total_expense_rial,
+        ),
     )
 
 

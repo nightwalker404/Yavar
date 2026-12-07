@@ -232,3 +232,80 @@ def test_user_isolation_between_accounts(client: TestClient, db_session: Session
         ).status_code
         == 404
     )
+
+
+def test_table_filters_normalized_search_pagination_and_summary(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _login_as(client, db_session, "ali")
+
+    food_id = client.post("/tags", headers=CSRF, json={"name": "غذا"}).json()["id"]
+    salary_id = client.post("/tags", headers=CSRF, json={"name": "حقوق"}).json()["id"]
+
+    # Create 3 transactions across amounts and notes
+    client.post(
+        "/transactions",
+        headers=CSRF,
+        json={
+            "type": "expense",
+            "amount_rial": 150_000,
+            "primary_tag_id": food_id,
+            "occurred_at": "2025-10-01T10:00:00Z",
+            "note": "کیک و چای عصرانه 100%",
+        },
+    )
+    client.post(
+        "/transactions",
+        headers=CSRF,
+        json={
+            "type": "expense",
+            "amount_rial": 450_000,
+            "primary_tag_id": food_id,
+            "occurred_at": "2025-10-02T10:00:00Z",
+            "note": "شام رستوران",
+        },
+    )
+    client.post(
+        "/transactions",
+        headers=CSRF,
+        json={
+            "type": "income",
+            "amount_rial": 2_000_000,
+            "primary_tag_id": salary_id,
+            "occurred_at": "2025-10-03T10:00:00Z",
+            "note": "واریز حقوق",
+        },
+    )
+
+    # Full summary computed across filtered set even when limit=1
+    paged = client.get("/transactions?limit=1&offset=0&sort=amount_desc").json()
+    assert paged["total"] == 3
+    assert len(paged["items"]) == 1
+    assert paged["items"][0]["amount_rial"] == 2_000_000
+    assert paged["summary"] == {
+        "total_income_rial": 2_000_000,
+        "total_expense_rial": 600_000,
+        "net_rial": 1_400_000,
+    }
+
+    # Normalized note search (Arabic yeh/kaf + Persian digits)
+    search_res = client.get("/transactions", params={"q": "كيك و چاي"}).json()
+    assert search_res["total"] == 1
+    assert search_res["items"][0]["amount_rial"] == 150_000
+
+    # Escaped LIKE wildcards: '%' only matches literal '%' in note
+    wildcard_res = client.get("/transactions", params={"q": "100%"}).json()
+    assert wildcard_res["total"] == 1
+    only_pct = client.get("/transactions", params={"q": "%"}).json()
+    assert only_pct["total"] == 1
+
+    # Amount range filter
+    ranged = client.get("/transactions?min_amount=200000&max_amount=1000000").json()
+    assert ranged["total"] == 1
+    assert ranged["items"][0]["amount_rial"] == 450_000
+    assert ranged["summary"] == {
+        "total_income_rial": 0,
+        "total_expense_rial": 450_000,
+        "net_rial": -450_000,
+    }

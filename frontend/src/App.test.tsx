@@ -67,5 +67,8 @@ describe("App", () => {
     expect(
       screen.getByRole("button", { name: /واحد: ریال/ })
     ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "تراکنش‌ها" }));
+    expect(await screen.findByLabelText("بازه زمانی")).toBeInTheDocument();
   });
 });

@@ -12,7 +12,11 @@ import {
   type Tag,
   type Transaction,
 } from "../lib/api";
-import { formatJalaliDate, formatJalaliLocalDate } from "../lib/jalali";
+import {
+  formatJalaliDate,
+  formatJalaliLocalDate,
+  toDateTimeLocalValue,
+} from "../lib/jalali";
 import {
   formatMoney,
   tryParseMoneyToRial,
@@ -22,11 +26,6 @@ import {
 
 interface QuickAddPageProps {
   unit: CurrencyUnit;
-}
-
-function toLocalDateTimeInputValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function QuickAddPage({ unit }: QuickAddPageProps) {
@@ -41,7 +40,7 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
   const [showExtraTags, setShowExtraTags] = useState(false);
   const [useCustomDate, setUseCustomDate] = useState(false);
   const [customDateTime, setCustomDateTime] = useState(() =>
-    toLocalDateTimeInputValue(new Date())
+    toDateTimeLocalValue(new Date())
   );
   const [note, setNote] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -169,7 +168,7 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
   const recentTransactions: Transaction[] = recentQuery.data?.items ?? [];
 
   return (
-    <div className="space-y-6 pb-20">
+    <div className="mx-auto max-w-lg space-y-6 pb-20">
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">

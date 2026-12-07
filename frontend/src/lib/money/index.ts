@@ -128,3 +128,33 @@ export function formatMoney(
 
   return `${sign}${body}${unitSuffix}`;
 }
+
+export function formatSignedMoney(
+  signedAmountRial: number,
+  unit: CurrencyUnit = "toman",
+  options: { showUnit?: boolean; showPlus?: boolean } = {}
+): string {
+  if (!Number.isSafeInteger(signedAmountRial)) {
+    throw new RangeError("signedAmountRial must be a safe integer");
+  }
+  const abs = Math.abs(signedAmountRial);
+  const formatted = formatMoney(abs, unit, { showUnit: options.showUnit });
+  if (signedAmountRial < 0) return `-${formatted}`;
+  if (signedAmountRial > 0 && options.showPlus) return `+${formatted}`;
+  return formatted;
+}
+
+export function rialToInputString(
+  amountRial: number,
+  unit: CurrencyUnit = "toman"
+): string {
+  if (!Number.isSafeInteger(amountRial) || amountRial < 0) {
+    throw new RangeError("amountRial must be a non-negative safe integer");
+  }
+  if (unit === "rial") {
+    return String(amountRial);
+  }
+  const whole = Math.floor(amountRial / 10);
+  const rem = amountRial % 10;
+  return rem === 0 ? String(whole) : `${whole}.${rem}`;
+}
