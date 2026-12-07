@@ -137,6 +137,8 @@ export function TablePage({ unit }: TablePageProps) {
       setDeletedTxId(res.id);
       if (editingId === res.id) setEditingId(null);
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["debts"] });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
     },
   });
 
@@ -145,6 +147,8 @@ export function TablePage({ unit }: TablePageProps) {
     onSuccess: () => {
       setDeletedTxId(null);
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["debts"] });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
     },
   });
 
@@ -530,6 +534,11 @@ export function TablePage({ unit }: TablePageProps) {
                               {extra.name}
                             </span>
                           ))}
+                          {tx.debt && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                              بدهی: {tx.debt.name}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs">
@@ -649,6 +658,11 @@ export function TablePage({ unit }: TablePageProps) {
                             {extra.name}
                           </span>
                         ))}
+                        {tx.debt && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                            بدهی: {tx.debt.name}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500">
                         {formatJalaliLocalDate(tx.local_date)}

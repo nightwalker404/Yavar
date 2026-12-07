@@ -13,6 +13,7 @@ from app.models.transaction import MAX_AMOUNT_RIAL, Transaction
 from app.models.user import User
 from app.routes.tags import TagOut
 from app.services.dates import to_tehran_local_date
+from app.services.debts import validate_debt_payment
 from app.services.normalize import normalize_text
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
@@ -29,6 +30,7 @@ class TransactionCreateRequest(BaseModel):
     extra_tag_ids: list[StrictInt] = Field(default_factory=list)
     occurred_at: datetime | None = None
     note: str | None = Field(default=None, max_length=500)
+    debt_id: StrictInt | None = None
 
 
 class TransactionUpdateRequest(BaseModel):
@@ -38,6 +40,12 @@ class TransactionUpdateRequest(BaseModel):
     extra_tag_ids: list[StrictInt] | None = None
     occurred_at: datetime | None = None
     note: str | None = Field(default=None, max_length=500)
+    debt_id: StrictInt | None = None
+
+
+class DebtRefOut(BaseModel):
+    id: int
+    name: str
 
 
 class TransactionOut(BaseModel):
@@ -49,6 +57,8 @@ class TransactionOut(BaseModel):
     occurred_at: datetime
     local_date: str
     note: str | None
+    debt_id: int | None
+    debt: DebtRefOut | None
     created_at: datetime
     updated_at: datetime
 
@@ -66,6 +76,8 @@ class TransactionOut(BaseModel):
             occurred_at=ensure_utc(tx.occurred_at),
             local_date=tx.local_date,
             note=tx.note,
+            debt_id=tx.debt_id,
+            debt=(DebtRefOut(id=tx.debt.id, name=tx.debt.name) if tx.debt is not None else None),
             created_at=ensure_utc(tx.created_at),
             updated_at=ensure_utc(tx.updated_at),
         )
@@ -149,7 +161,11 @@ def _get_transaction(
 ) -> Transaction:
     stmt = (
         select(Transaction)
-        .options(selectinload(Transaction.primary_tag), selectinload(Transaction.extra_tags))
+        .options(
+            selectinload(Transaction.primary_tag),
+            selectinload(Transaction.extra_tags),
+            selectinload(Transaction.debt),
+        )
         .where(Transaction.id == tx_id, Transaction.user_id == user_id)
     )
     if not include_deleted:
@@ -231,7 +247,11 @@ def list_transactions(
 
     rows = db.scalars(
         select(Transaction)
-        .options(selectinload(Transaction.primary_tag), selectinload(Transaction.extra_tags))
+        .options(
+            selectinload(Transaction.primary_tag),
+            selectinload(Transaction.extra_tags),
+            selectinload(Transaction.debt),
+        )
         .where(*filters)
         .order_by(*order_clauses)
         .offset(offset)
@@ -262,6 +282,14 @@ def create_transaction(
         payload.primary_tag_id,
         payload.extra_tag_ids,
     )
+    if payload.debt_id is not None:
+        validate_debt_payment(
+            db,
+            current_user.id,
+            payload.debt_id,
+            payload.type,
+            payload.amount_rial,
+        )
     occurred_at = ensure_utc(payload.occurred_at) if payload.occurred_at else utcnow()
     now = utcnow()
     tx = Transaction(
@@ -272,6 +300,7 @@ def create_transaction(
         occurred_at=occurred_at,
         local_date=to_tehran_local_date(occurred_at),
         note=_normalize_note(payload.note),
+        debt_id=payload.debt_id,
         created_at=now,
         updated_at=now,
         extra_tags=extra_tags,
@@ -324,6 +353,18 @@ def update_transaction(
     if "note" in payload.model_fields_set:
         tx.note = _normalize_note(payload.note)
 
+    next_debt_id = payload.debt_id if "debt_id" in payload.model_fields_set else tx.debt_id
+    if next_debt_id is not None:
+        validate_debt_payment(
+            db,
+            current_user.id,
+            next_debt_id,
+            tx.type,
+            tx.amount_rial,
+            exclude_tx_id=tx.id,
+        )
+    tx.debt_id = next_debt_id
+
     tx.updated_at = utcnow()
     db.commit()
     return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
@@ -356,6 +397,16 @@ def restore_transaction(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Transaction is not deleted",
+        )
+    if tx.debt_id is not None:
+        validate_debt_payment(
+            db,
+            current_user.id,
+            tx.debt_id,
+            tx.type,
+            tx.amount_rial,
+            exclude_tx_id=tx.id,
+            conflict_on_overpay=True,
         )
     tx.deleted_at = None
     tx.updated_at = utcnow()

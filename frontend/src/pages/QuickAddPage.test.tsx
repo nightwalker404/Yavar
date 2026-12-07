@@ -91,6 +91,8 @@ describe("QuickAddPage", () => {
             occurred_at: "2025-03-21T10:02:00Z",
             local_date: "2025-03-21",
             note: body.note ?? null,
+            debt_id: null,
+            debt: null,
             created_at: "2025-03-21T10:02:00Z",
             updated_at: "2025-03-21T10:02:00Z",
           };
@@ -127,6 +129,8 @@ describe("QuickAddPage", () => {
               occurred_at: "2025-03-21T10:02:00Z",
               local_date: "2025-03-21",
               note: "لته",
+              debt_id: null,
+              debt: null,
               created_at: "2025-03-21T10:02:00Z",
               updated_at: "2025-03-21T10:04:00Z",
             },

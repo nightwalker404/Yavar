@@ -73,5 +73,8 @@ describe("App", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "داشبورد" }));
     expect(await screen.findByLabelText("ماه گزارش")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "بدهی‌ها" }));
+    expect(await screen.findByText("مجموع مانده بدهی‌ها")).toBeInTheDocument();
   });
 });

@@ -4,12 +4,13 @@ import { LoginForm } from "./components/LoginForm";
 import { ApiError, fetchMe, logout } from "./lib/api";
 import type { CurrencyUnit } from "./lib/money";
 import { DashboardPage } from "./pages/DashboardPage";
+import { DebtsPage } from "./pages/DebtsPage";
 import { QuickAddPage } from "./pages/QuickAddPage";
 import { TablePage } from "./pages/TablePage";
 
 const UNIT_STORAGE_KEY = "yavar_display_unit";
 
-type ActiveTab = "quick-add" | "table" | "dashboard";
+type ActiveTab = "quick-add" | "table" | "dashboard" | "debts";
 
 function loadInitialUnit(): CurrencyUnit {
   try {
@@ -23,6 +24,7 @@ function loadInitialUnit(): CurrencyUnit {
 function tabFromPath(pathname: string): ActiveTab {
   if (pathname === "/transactions") return "table";
   if (pathname === "/dashboard") return "dashboard";
+  if (pathname === "/debts") return "debts";
   return "quick-add";
 }
 
@@ -61,7 +63,9 @@ export function App() {
         ? "/transactions"
         : nextTab === "dashboard"
           ? "/dashboard"
-          : "/";
+          : nextTab === "debts"
+            ? "/debts"
+            : "/";
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, "", targetPath);
     }
@@ -137,12 +141,12 @@ export function App() {
 
         <nav
           aria-label="صفحه‌های برنامه"
-          className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
+          className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/70 p-1 sm:inline-grid"
         >
           <button
             type="button"
             onClick={() => switchTab("quick-add")}
-            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
               tab === "quick-add"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -153,7 +157,7 @@ export function App() {
           <button
             type="button"
             onClick={() => switchTab("table")}
-            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
               tab === "table"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -164,13 +168,24 @@ export function App() {
           <button
             type="button"
             onClick={() => switchTab("dashboard")}
-            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
               tab === "dashboard"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
             داشبورد
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab("debts")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:px-4 sm:text-sm ${
+              tab === "debts"
+                ? "bg-white text-slate-900 shadow-2xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            بدهی‌ها
           </button>
         </nav>
       </header>
@@ -180,11 +195,13 @@ export function App() {
           <QuickAddPage unit={unit} />
         ) : tab === "table" ? (
           <TablePage unit={unit} />
-        ) : (
+        ) : tab === "dashboard" ? (
           <DashboardPage
             unit={unit}
             onGoToQuickAdd={() => switchTab("quick-add")}
           />
+        ) : (
+          <DebtsPage unit={unit} />
         )}
       </main>
     </div>

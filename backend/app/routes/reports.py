@@ -249,7 +249,11 @@ def get_report_summary(
 
     biggest_rows = db.scalars(
         select(Transaction)
-        .options(selectinload(Transaction.primary_tag), selectinload(Transaction.extra_tags))
+        .options(
+            selectinload(Transaction.primary_tag),
+            selectinload(Transaction.extra_tags),
+            selectinload(Transaction.debt),
+        )
         .where(
             Transaction.user_id == current_user.id,
             Transaction.deleted_at.is_(None),
