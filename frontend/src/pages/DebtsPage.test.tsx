@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Debt, DebtListResponse, Tag } from "../lib/api";
+import { resolveDisplayCurrency } from "../lib/money";
 import { DebtsPage } from "./DebtsPage";
+
+const TOMAN_DISPLAY = resolveDisplayCurrency("TOMAN", []);
 
 function renderDebts() {
   const client = new QueryClient({
@@ -10,7 +13,7 @@ function renderDebts() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <DebtsPage unit="toman" />
+      <DebtsPage displayCurrency={TOMAN_DISPLAY} />
     </QueryClientProvider>
   );
 }

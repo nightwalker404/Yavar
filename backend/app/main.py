@@ -14,7 +14,9 @@ from app.db import get_db
 from app.observability import configure_json_logging, request_id_and_logging_middleware
 from app.routes.auth import router as auth_router
 from app.routes.debts import router as debts_router
+from app.routes.rates import router as rates_router
 from app.routes.reports import router as reports_router
+from app.routes.settings import router as settings_router
 from app.routes.tags import router as tags_router
 from app.routes.transactions import router as transactions_router
 
@@ -45,6 +47,8 @@ def _build_api_router() -> APIRouter:
     router.include_router(transactions_router)
     router.include_router(reports_router)
     router.include_router(debts_router)
+    router.include_router(rates_router)
+    router.include_router(settings_router)
     return router
 
 

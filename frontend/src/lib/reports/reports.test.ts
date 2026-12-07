@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { TagBreakdownItem } from "../api";
+import { resolveDisplayCurrency } from "../money";
 import {
   buildDailySpendSeries,
   buildDonutData,
   buildMonthlyBarSeries,
   formatPersianAxisTick,
 } from "./index";
+
+const TOMAN_DISPLAY = resolveDisplayCurrency("TOMAN", []);
 
 describe("reports helpers", () => {
   it("merges tags under 3% into Other (سایر) in donut only and preserves sum", () => {
@@ -53,7 +56,7 @@ describe("reports helpers", () => {
       1404,
       7,
       [{ local_date: "2025-09-23", amount_rial: 250_000 }],
-      "toman"
+      TOMAN_DISPLAY
     );
     expect(points).toHaveLength(30);
     expect(points[0]).toMatchObject({
@@ -82,7 +85,7 @@ describe("reports helpers", () => {
           expense_rial: 400_000,
         },
       ],
-      "toman"
+      TOMAN_DISPLAY
     );
     expect(bars[0]).toEqual({
       label: "مهر ۱۴۰۴",

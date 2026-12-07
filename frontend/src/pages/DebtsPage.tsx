@@ -20,18 +20,20 @@ import {
   tehranWallClockToUtc,
 } from "../lib/jalali";
 import {
-  formatMoney,
+  formatDisplayAmount,
+  rialToDisplayInputUnit,
   rialToInputString,
   tryParseMoneyToRial,
-  type CurrencyUnit,
+  type ActiveDisplayCurrency,
 } from "../lib/money";
 import { toPersianDigits } from "../lib/normalize";
 
 interface DebtsPageProps {
-  unit: CurrencyUnit;
+  displayCurrency: ActiveDisplayCurrency;
 }
 
-export function DebtsPage({ unit }: DebtsPageProps) {
+export function DebtsPage({ displayCurrency }: DebtsPageProps) {
+  const unit = rialToDisplayInputUnit(displayCurrency);
   const queryClient = useQueryClient();
 
   const [order, setOrder] = useState<DebtPayoffOrder>("highest_balance");
@@ -215,9 +217,11 @@ export function DebtsPage({ unit }: DebtsPageProps) {
               dir="ltr"
               className="mt-1 inline-block text-2xl font-bold text-rose-700 tabular-nums"
             >
-              {formatMoney(data?.total_remaining_rial ?? 0, unit, {
-                showUnit: true,
-              })}
+              {formatDisplayAmount(
+                data?.total_remaining_rial ?? 0,
+                displayCurrency,
+                { showUnit: true }
+              )}
             </span>
           </div>
 
@@ -235,9 +239,11 @@ export function DebtsPage({ unit }: DebtsPageProps) {
             <span>
               پرداخت‌شده:{" "}
               <strong dir="ltr" className="text-emerald-700 tabular-nums">
-                {formatMoney(data?.total_paid_rial ?? 0, unit, {
-                  showUnit: true,
-                })}
+                {formatDisplayAmount(
+                  data?.total_paid_rial ?? 0,
+                  displayCurrency,
+                  { showUnit: true }
+                )}
               </strong>
             </span>
             <span>
@@ -474,7 +480,9 @@ export function DebtsPage({ unit }: DebtsPageProps) {
                       dir="ltr"
                       className="font-medium text-slate-800 tabular-nums"
                     >
-                      {formatMoney(debt.total_rial, unit, { showUnit: true })}
+                      {formatDisplayAmount(debt.total_rial, displayCurrency, {
+                        showUnit: true,
+                      })}
                     </span>
                   </div>
                   <div>
@@ -483,7 +491,9 @@ export function DebtsPage({ unit }: DebtsPageProps) {
                       dir="ltr"
                       className="font-medium text-emerald-700 tabular-nums"
                     >
-                      {formatMoney(debt.paid_rial, unit, { showUnit: true })}
+                      {formatDisplayAmount(debt.paid_rial, displayCurrency, {
+                        showUnit: true,
+                      })}
                     </span>
                   </div>
                   <div>
@@ -492,9 +502,13 @@ export function DebtsPage({ unit }: DebtsPageProps) {
                       dir="ltr"
                       className="font-bold text-rose-700 tabular-nums"
                     >
-                      {formatMoney(debt.remaining_rial, unit, {
-                        showUnit: true,
-                      })}
+                      {formatDisplayAmount(
+                        debt.remaining_rial,
+                        displayCurrency,
+                        {
+                          showUnit: true,
+                        }
+                      )}
                     </span>
                   </div>
                 </div>

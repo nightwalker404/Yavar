@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Tag, Transaction } from "../lib/api";
+import { resolveDisplayCurrency } from "../lib/money";
 import { QuickAddPage } from "./QuickAddPage";
+
+const TOMAN_DISPLAY = resolveDisplayCurrency("TOMAN", []);
 
 function renderQuickAdd() {
   const client = new QueryClient({
@@ -10,7 +13,7 @@ function renderQuickAdd() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <QuickAddPage unit="toman" />
+      <QuickAddPage displayCurrency={TOMAN_DISPLAY} />
     </QueryClientProvider>
   );
 }

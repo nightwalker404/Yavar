@@ -1,7 +1,12 @@
 import { toGregorian } from "jalaali-js";
 import type { DailySpendItem, MonthlyBarItem, TagBreakdownItem } from "../api";
 import { formatJalaliLocalDate, jalaliMonthLength } from "../jalali";
-import { formatGroupedInteger, type CurrencyUnit } from "../money";
+import {
+  formatGroupedInteger,
+  getCurrencyDecimals,
+  rialToChartDisplayValue,
+  type ActiveDisplayCurrency,
+} from "../money";
 import { toPersianDigits } from "../normalize";
 
 export const OTHER_SLICE_COLOR = "#94a3b8";
@@ -76,7 +81,7 @@ export function buildDailySpendSeries(
   jy: number,
   jm: number,
   dailySpend: DailySpendItem[],
-  unit: CurrencyUnit
+  display: ActiveDisplayCurrency
 ): DailyChartPoint[] {
   const daysInMonth = jalaliMonthLength(jy, jm);
   const byDate = new Map<string, number>();
@@ -98,7 +103,7 @@ export function buildDailySpendSeries(
       localDate,
       fullLabel: formatJalaliLocalDate(localDate, { monthName: true }),
       amountRial,
-      displayValue: unit === "toman" ? amountRial / 10 : amountRial,
+      displayValue: rialToChartDisplayValue(amountRial, display),
     });
   }
   return points;
@@ -106,22 +111,30 @@ export function buildDailySpendSeries(
 
 export function buildMonthlyBarSeries(
   monthlyBars: MonthlyBarItem[],
-  unit: CurrencyUnit
+  display: ActiveDisplayCurrency
 ): MonthlyBarPoint[] {
   return monthlyBars.map((item) => ({
     label: item.label,
     incomeRial: item.income_rial,
     expenseRial: item.expense_rial,
-    incomeDisplay: unit === "toman" ? item.income_rial / 10 : item.income_rial,
-    expenseDisplay:
-      unit === "toman" ? item.expense_rial / 10 : item.expense_rial,
+    incomeDisplay: rialToChartDisplayValue(item.income_rial, display),
+    expenseDisplay: rialToChartDisplayValue(item.expense_rial, display),
   }));
 }
 
-export function formatPersianAxisTick(value: number): string {
-  const rounded = Math.round(value);
-  if (rounded < 0) {
-    return `-${formatGroupedInteger(Math.abs(rounded))}`;
+export function formatPersianAxisTick(
+  value: number,
+  currencyCode = "TOMAN"
+): string {
+  if (currencyCode === "TOMAN" || currencyCode === "IRR") {
+    const rounded = Math.round(value);
+    if (rounded < 0) {
+      return `-${formatGroupedInteger(Math.abs(rounded))}`;
+    }
+    return formatGroupedInteger(rounded);
   }
-  return formatGroupedInteger(rounded);
+  const decimals = getCurrencyDecimals(currencyCode);
+  return new Intl.NumberFormat("fa-IR", {
+    maximumFractionDigits: decimals,
+  }).format(value);
 }

@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReportSummaryResponse } from "../lib/api";
+import { resolveDisplayCurrency } from "../lib/money";
 import { DashboardPage } from "./DashboardPage";
+
+const TOMAN_DISPLAY = resolveDisplayCurrency("TOMAN", []);
 
 function renderDashboard(onGoToQuickAdd = vi.fn()) {
   const client = new QueryClient({
@@ -12,7 +15,10 @@ function renderDashboard(onGoToQuickAdd = vi.fn()) {
     onGoToQuickAdd,
     ...render(
       <QueryClientProvider client={client}>
-        <DashboardPage unit="toman" onGoToQuickAdd={onGoToQuickAdd} />
+        <DashboardPage
+          displayCurrency={TOMAN_DISPLAY}
+          onGoToQuickAdd={onGoToQuickAdd}
+        />
       </QueryClientProvider>
     ),
   };
