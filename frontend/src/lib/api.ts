@@ -30,6 +30,44 @@ export interface Tag {
   created_at: string;
 }
 
+export interface DebtRef {
+  id: number;
+  name: string;
+}
+
+export interface Debt {
+  id: number;
+  name: string;
+  total_rial: number;
+  paid_rial: number;
+  remaining_rial: number;
+  is_paid_off: boolean;
+  payment_count: number;
+  note: string | null;
+  due_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type DebtPayoffOrder =
+  "highest_balance" | "smallest_balance" | "created_desc";
+
+export interface DebtListResponse {
+  items: Debt[];
+  total_debt_rial: number;
+  total_paid_rial: number;
+  total_remaining_rial: number;
+  active_count: number;
+  paid_off_count: number;
+}
+
+export interface CreateDebtInput {
+  name: string;
+  total_rial: number;
+  note?: string;
+  due_date?: string;
+}
+
 export interface Transaction {
   id: number;
   type: TransactionType;
@@ -39,6 +77,8 @@ export interface Transaction {
   occurred_at: string;
   local_date: string;
   note: string | null;
+  debt_id: number | null;
+  debt: DebtRef | null;
   created_at: string;
   updated_at: string;
 }
@@ -62,6 +102,7 @@ export interface CreateTransactionInput {
   extra_tag_ids?: number[];
   occurred_at?: string;
   note?: string;
+  debt_id?: number;
 }
 
 export interface UpdateTransactionInput {
@@ -300,4 +341,27 @@ export function fetchReportSummary(
   return apiRequest<ReportSummaryResponse>(
     `/reports/summary?${query.toString()}`
   );
+}
+
+export function fetchDebts(
+  order: DebtPayoffOrder = "highest_balance"
+): Promise<DebtListResponse> {
+  return apiRequest<DebtListResponse>(
+    `/debts?order=${encodeURIComponent(order)}`
+  );
+}
+
+export function createDebt(payload: CreateDebtInput): Promise<Debt> {
+  return apiRequest<Debt>("/debts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDebt(
+  id: number
+): Promise<{ status: string; id: number }> {
+  return apiRequest<{ status: string; id: number }>(`/debts/${id}`, {
+    method: "DELETE",
+  });
 }

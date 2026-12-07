@@ -82,6 +82,8 @@ export function InlineTransactionEditor({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["debts"] });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
       onDone();
     },
     onError: (err) => {

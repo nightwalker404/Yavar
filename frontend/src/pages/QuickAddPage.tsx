@@ -75,6 +75,8 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
       setUseCustomDate(false);
       setFormError(null);
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["debts"] });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
       window.setTimeout(() => amountInputRef.current?.focus(), 0);
     },
     onError: (err) => {
@@ -87,6 +89,8 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
     onSuccess: (res) => {
       setDeletedTxId(res.id);
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["debts"] });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
     },
   });
 
@@ -95,6 +99,8 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
     onSuccess: () => {
       setDeletedTxId(null);
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["debts"] });
+      queryClient.invalidateQueries({ queryKey: ["reports"] });
     },
   });
 
@@ -409,6 +415,11 @@ export function QuickAddPage({ unit }: QuickAddPageProps) {
                         {extra.name}
                       </span>
                     ))}
+                    {tx.debt && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                        بدهی: {tx.debt.name}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
                     <span>{formatJalaliLocalDate(tx.local_date)}</span>
