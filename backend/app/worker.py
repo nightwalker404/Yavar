@@ -10,6 +10,7 @@ from app.db import get_session_factory
 from app.observability import configure_json_logging
 from app.services.jobs import (
     ensure_nightly_insights_jobs,
+    ensure_nightly_rate_sync_jobs,
     reclaim_stale_running_jobs,
     run_worker_once,
 )
@@ -41,9 +42,13 @@ async def run_worker_forever(
         try:
             async with db_factory() as db:
                 scheduled = await ensure_nightly_insights_jobs(db)
+                scheduled_rates = await ensure_nightly_rate_sync_jobs(db)
                 await db.commit()
-                if scheduled:
-                    _LOGGER.info("nightly_jobs_scheduled", extra={"attempts": len(scheduled)})
+                if scheduled or scheduled_rates:
+                    _LOGGER.info(
+                        "nightly_jobs_scheduled",
+                        extra={"attempts": len(scheduled) + len(scheduled_rates)},
+                    )
 
             outcome = await run_worker_once(db_factory)
             if outcome is not None:
@@ -67,6 +72,7 @@ async def _run_cli(once: bool) -> int:
     if once:
         async with db_factory() as db:
             await ensure_nightly_insights_jobs(db)
+            await ensure_nightly_rate_sync_jobs(db)
             await db.commit()
         processed = 0
         while await run_worker_once(db_factory) is not None:

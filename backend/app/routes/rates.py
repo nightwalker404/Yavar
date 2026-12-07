@@ -13,8 +13,10 @@ from app.models.exchange_rate import STARTER_CURRENCIES, ExchangeRate
 from app.models.user import User
 from app.services.rates import (
     RateProviderRegistry,
+    RateSyncError,
     get_rate_provider_registry,
     is_rate_stale,
+    sync_user_rates_from_provider,
 )
 
 router = APIRouter(prefix="/rates", tags=["rates"])
@@ -61,7 +63,7 @@ class UpsertRateRequest(BaseModel):
 
 
 class SyncRatesRequest(BaseModel):
-    source: str = Field(min_length=1, max_length=64)
+    source: str = Field(default="market_ir", min_length=1, max_length=64)
     currency_codes: list[str] | None = None
 
 
@@ -193,34 +195,19 @@ async def sync_rates(
         if payload.currency_codes
         else list(STARTER_CURRENCIES)
     )
-    fetched = await provider.fetch_rates(codes)
-    now = utcnow()
-    updated_rows: list[ExchangeRate] = []
-    for code, rial_x10000 in fetched.items():
-        clean_code = _normalize_currency_code(code)
-        if rial_x10000 <= 0:
-            continue
-        existing = await db.scalar(
-            select(ExchangeRate).where(
-                ExchangeRate.user_id == current_user.id,
-                ExchangeRate.currency_code == clean_code,
-            )
+    try:
+        updated_rows = await sync_user_rates_from_provider(
+            db,
+            user_id=current_user.id,
+            provider=provider,
+            codes=codes,
+            now=utcnow(),
         )
-        if existing is None:
-            row = ExchangeRate(
-                user_id=current_user.id,
-                currency_code=clean_code,
-                rial_per_unit_x10000=rial_x10000,
-                source=source,
-                updated_at=now,
-            )
-            db.add(row)
-            updated_rows.append(row)
-        else:
-            existing.rial_per_unit_x10000 = rial_x10000
-            existing.source = source
-            existing.updated_at = now
-            updated_rows.append(existing)
+    except RateSyncError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
 
     await db.commit()
     for row in updated_rows:

@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     insights_recompute_cooldown_seconds: int = 600
     insights_nightly_hour_tehran: int = 2
 
+    default_rate_source: str = "market_ir"
+    fx_open_er_api_url: str = "https://open.er-api.com/v6/latest/USD"
+    fx_fallback_api_url: str = (
+        "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json"
+    )
+    fx_wallex_markets_url: str = "https://api.wallex.ir/v1/markets"
+    fx_http_timeout_seconds: float = 10.0
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"

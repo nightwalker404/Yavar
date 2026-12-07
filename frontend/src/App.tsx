@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CurrencySwitcher } from "./components/CurrencySwitcher";
 import { LoginForm } from "./components/LoginForm";
 import {
   ApiError,
@@ -7,6 +8,7 @@ import {
   fetchRates,
   fetchSettings,
   logout,
+  syncRates,
   updateSettings,
 } from "./lib/api";
 import { resolveDisplayCurrency } from "./lib/money";
@@ -42,6 +44,8 @@ export function App() {
   const queryClient = useQueryClient();
   const [localCurrency, setLocalCurrency] =
     useState<string>(loadInitialCurrency);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const attemptedAutoSyncRef = useRef<Set<string>>(new Set());
   const [tab, setTab] = useState<ActiveTab>(() =>
     tabFromPath(window.location.pathname)
   );
@@ -86,6 +90,21 @@ export function App() {
     },
   });
 
+  const syncRatesMutation = useMutation({
+    mutationFn: syncRates,
+    onSuccess: () => {
+      setSyncError(null);
+      void queryClient.invalidateQueries({ queryKey: ["rates"] });
+    },
+    onError: (err) => {
+      setSyncError(
+        err instanceof Error
+          ? err.message
+          : "دریافت خودکار نرخ از API ناموفق بود."
+      );
+    },
+  });
+
   const logoutMutation = useMutation({
     mutationFn: logout,
     onSuccess: () => {
@@ -119,8 +138,51 @@ export function App() {
     return Array.from(new Set([...starter, ...savedCodes]));
   }, [ratesQuery.data]);
 
+  const defaultAutoRateSource = useMemo(
+    () =>
+      (ratesQuery.data?.sources ?? []).find((s) => s.supports_auto_fetch)
+        ?.name ?? null,
+    [ratesQuery.data?.sources]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !ratesQuery.data || !defaultAutoRateSource) {
+      return;
+    }
+    const clean = requestedCurrency.trim().toUpperCase();
+    if (!clean || clean === "TOMAN" || clean === "IRR") {
+      return;
+    }
+    const matched = ratesQuery.data.items.find(
+      (item) => item.currency_code === clean
+    );
+    if (matched && !matched.is_stale) {
+      return;
+    }
+    if (
+      attemptedAutoSyncRef.current.has(clean) ||
+      syncRatesMutation.isPending
+    ) {
+      return;
+    }
+    attemptedAutoSyncRef.current.add(clean);
+    syncRatesMutation.mutate({
+      source: defaultAutoRateSource,
+      currency_codes: currencyOptions,
+    });
+  }, [
+    isAuthenticated,
+    ratesQuery.data,
+    defaultAutoRateSource,
+    requestedCurrency,
+    currencyOptions,
+    syncRatesMutation,
+  ]);
+
   function selectDisplayCurrency(nextCode: string) {
     const clean = nextCode.trim().toUpperCase();
+    setSyncError(null);
+    attemptedAutoSyncRef.current.delete(clean);
     setLocalCurrency(clean);
     try {
       window.localStorage.setItem(CURRENCY_STORAGE_KEY, clean);
@@ -189,20 +251,19 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
-              aria-label="واحد نمایش"
-              value={requestedCurrency}
-              onChange={(e) => selectDisplayCurrency(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs focus:border-blue-600 focus:outline-none"
-            >
-              <option value="TOMAN">تومان</option>
-              <option value="IRR">ریال</option>
-              {currencyOptions.map((code) => (
-                <option key={code} value={code}>
-                  {code}
-                </option>
-              ))}
-            </select>
+            <CurrencySwitcher
+              requestedCurrency={requestedCurrency}
+              effectiveCurrency={displayCurrency.effectiveCurrency}
+              currencyOptions={currencyOptions}
+              rates={ratesQuery.data?.items ?? []}
+              isSyncing={syncRatesMutation.isPending}
+              hasWarning={
+                displayCurrency.isFallbackMissingRate ||
+                displayCurrency.isStaleRate
+              }
+              onSelectCurrency={selectDisplayCurrency}
+              onManageRates={() => switchTab("rates")}
+            />
 
             <button
               type="button"
@@ -243,24 +304,51 @@ export function App() {
           ))}
         </nav>
 
-        {displayCurrency.isFallbackMissingRate && !ratesQuery.isLoading && (
+        {syncRatesMutation.isPending && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900"
           >
-            <span>
-              نرخ تبدیل برای {displayCurrency.requestedCurrency} ثبت نشده است؛
-              نمایش به تومان بازگشت.
-            </span>
+            در حال دریافت خودکار نرخ تبدیل از API...
+          </div>
+        )}
+
+        {syncError && !syncRatesMutation.isPending && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+          >
+            <span>دریافت خودکار نرخ از API ناموفق بود: {syncError}</span>
             <button
               type="button"
               onClick={() => switchTab("rates")}
-              className="font-bold text-amber-950 underline"
+              className="font-bold underline"
             >
-              ثبت نرخ
+              تنظیمات نرخ
             </button>
           </div>
         )}
+
+        {displayCurrency.isFallbackMissingRate &&
+          !ratesQuery.isLoading &&
+          !syncRatesMutation.isPending && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            >
+              <span>
+                نرخ تبدیل برای {displayCurrency.requestedCurrency} ثبت نشده است؛
+                نمایش به تومان بازگشت.
+              </span>
+              <button
+                type="button"
+                onClick={() => switchTab("rates")}
+                className="font-bold text-amber-950 underline"
+              >
+                ثبت نرخ
+              </button>
+            </div>
+          )}
 
         {displayCurrency.isStaleRate && (
           <div

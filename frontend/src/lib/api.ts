@@ -426,6 +426,20 @@ export function deleteRate(
   );
 }
 
+export interface SyncRatesInput {
+  source?: string;
+  currency_codes?: string[];
+}
+
+export function syncRates(
+  payload: SyncRatesInput = {}
+): Promise<ExchangeRateItem[]> {
+  return apiRequest<ExchangeRateItem[]>("/rates/sync", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteDebt(
   id: number
 ): Promise<{ status: string; id: number }> {
