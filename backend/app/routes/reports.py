@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -9,11 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import get_current_user
-from app.db import ensure_utc, get_db
+from app.db import ensure_utc, get_db, utcnow
 from app.models.tag import Tag
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.routes.transactions import TransactionOut
+from app.services.ai_context import build_ai_report_context
+from app.services.dates import format_jalali_period, jalali_period_from_utc, parse_jalali_period
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -66,6 +68,7 @@ class ReportSummaryResponse(BaseModel):
     biggest_expenses: list[TransactionOut]
     previous_period: PreviousPeriodComparison | None
     monthly_bars: list[MonthlyBarItem]
+    ai_digest: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -331,6 +334,16 @@ async def get_report_summary(
             for idx, b in enumerate(parsed_buckets)
         ]
 
+    ai_digest = await build_ai_report_context(
+        db,
+        current_user.id,
+        from_dt=from_dt,
+        to_dt=to_dt,
+        prev_from_dt=prev_from_dt,
+        prev_to_dt=prev_to_dt,
+        period_days=period_days,
+    )
+
     return ReportSummaryResponse(
         from_utc=from_dt,
         to_utc=to_dt,
@@ -349,4 +362,26 @@ async def get_report_summary(
         biggest_expenses=biggest_expenses,
         previous_period=previous_period,
         monthly_bars=monthly_bars,
+        ai_digest=ai_digest,
     )
+
+
+@router.get("/ai-digest")
+async def get_ai_report_digest(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    period: Annotated[str | None, Query(max_length=16)] = None,
+) -> dict[str, Any]:
+    """Return the structured AI-ready report context (today, week, month, debts, insights)."""
+    if period is None or not period.strip():
+        canonical_period = jalali_period_from_utc(utcnow())
+    else:
+        parsed = parse_jalali_period(period)
+        if parsed is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid Jalali period (expected YYYY-MM)",
+            )
+        canonical_period = format_jalali_period(*parsed)
+
+    return await build_ai_report_context(db, current_user.id, period=canonical_period)

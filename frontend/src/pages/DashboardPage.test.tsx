@@ -1,7 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InsightsResponse, ReportSummaryResponse } from "../lib/api";
+import type {
+  AiAdviceResponse,
+  AiSettings,
+  InsightsResponse,
+  ReportSummaryResponse,
+} from "../lib/api";
 import { resolveDisplayCurrency } from "../lib/money";
 import { DashboardPage } from "./DashboardPage";
 
@@ -38,6 +43,52 @@ function buildEmptyInsights(): InsightsResponse {
   };
 }
 
+function buildEmptyAiAdvice(): AiAdviceResponse {
+  return {
+    period: "1405-09",
+    is_configured: false,
+    advice: null,
+    report_context: {
+      currency_note: "مبالغ به تومان",
+      today: {
+        tehran_local_date: "2026-12-07",
+        jalali_date: "1405-09-16",
+        jalali_label: "16 آذر 1405",
+        weekday_fa: "دوشنبه",
+        weekday_en: "Monday",
+        time_of_day_fa: "بامداد",
+        day_of_month: 16,
+        days_in_month: 30,
+        days_remaining_in_month: 14,
+        month_progress_percent: 53.3,
+        is_current_month: true,
+      },
+      week: {
+        label: "۷ روز اخیر منتهی به امروز",
+        income_toman: 0,
+        expense_toman: 0,
+        net_toman: 0,
+        transaction_count: 0,
+      },
+      month: {
+        period: "1405-09",
+        label: "آذر ۱۴۰۵",
+        income_toman: 0,
+        expense_toman: 0,
+        net_toman: 0,
+        transaction_count: 0,
+      },
+      debts: {
+        active_count: 0,
+        paid_off_count: 0,
+        total_remaining_toman: 0,
+      },
+      highlights: ["امروز دوشنبه 16 آذر 1405 است."],
+      narrative_brief: "- امروز دوشنبه 16 آذر 1405 است.",
+    },
+  };
+}
+
 function renderDashboard(onGoToQuickAdd = vi.fn()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -63,6 +114,26 @@ describe("DashboardPage", () => {
   it("renders friendly empty state when a month has no transactions without blocking on insights", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.includes("/ai/settings")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async (): Promise<AiSettings> => ({
+            base_url: null,
+            model: null,
+            has_api_key: false,
+            api_key_preview: null,
+            is_configured: false,
+          }),
+        } as Response;
+      }
+      if (url.includes("/ai/advice")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => buildEmptyAiAdvice(),
+        } as Response;
+      }
       if (url.includes("/insights")) {
         return {
           ok: true,
@@ -191,11 +262,75 @@ describe("DashboardPage", () => {
       ],
     };
 
+    let aiSettingsState: AiSettings = {
+      base_url: null,
+      model: null,
+      has_api_key: false,
+      api_key_preview: null,
+      is_configured: false,
+    };
+    let aiAdviceState = buildEmptyAiAdvice();
+
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (input, init) => {
         const url = String(input);
         const method = (init?.method ?? "GET").toUpperCase();
+
+        if (url.includes("/ai/settings") && method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => aiSettingsState,
+          } as Response;
+        }
+        if (url.includes("/ai/settings") && method === "PUT") {
+          const body = JSON.parse(String(init?.body)) as {
+            base_url?: string;
+            model?: string;
+          };
+          aiSettingsState = {
+            base_url: body.base_url ?? "https://api.example.com/v1",
+            model: body.model ?? "gpt-4o-mini",
+            has_api_key: true,
+            api_key_preview: "sk-••••1234",
+            is_configured: true,
+          };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => aiSettingsState,
+          } as Response;
+        }
+        if (url.includes("/ai/advice") && method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ...aiAdviceState,
+              is_configured: aiSettingsState.is_configured,
+            }),
+          } as Response;
+        }
+        if (url.includes("/ai/advice") && method === "POST") {
+          aiAdviceState = {
+            ...aiAdviceState,
+            is_configured: true,
+            advice: {
+              id: 1,
+              period: "1405-09",
+              model: aiSettingsState.model ?? "gpt-4o-mini",
+              advice_text:
+                "سلام رفیق! امروز دوشنبه ۱۶ آذر بود و هفته جمع‌وجوری داشتی.",
+              created_at: "2026-12-07T02:00:00Z",
+            },
+          };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => aiAdviceState,
+          } as Response;
+        }
 
         if (url.endsWith("/insights/recompute") && method === "POST") {
           insightsPayload = {
@@ -221,6 +356,26 @@ describe("DashboardPage", () => {
           } as Response;
         }
 
+        if (url.includes("/ai/settings")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async (): Promise<AiSettings> => ({
+              base_url: null,
+              model: null,
+              has_api_key: false,
+              api_key_preview: null,
+              is_configured: false,
+            }),
+          } as Response;
+        }
+        if (url.includes("/ai/advice")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => buildEmptyAiAdvice(),
+          } as Response;
+        }
         if (url.includes("/insights")) {
           return {
             ok: true,
@@ -364,6 +519,28 @@ describe("DashboardPage", () => {
     // On-demand recompute button enqueues job without blocking
     fireEvent.click(screen.getByRole("button", { name: "بروزرسانی تحلیل" }));
     expect(await screen.findByText("در حال محاسبه...")).toBeInTheDocument();
+
+    // Configure OpenAI-compatible AI settings and ask friend advisor
+    fireEvent.change(screen.getByLabelText("Base URL"), {
+      target: { value: "https://api.example.com/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "sk-secret-1234" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "gpt-4o-mini" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ذخیره تنظیمات AI" }));
+
+    const adviceBtn = await screen.findByRole("button", {
+      name: "پیشنهاد دوستانه بگیر",
+    });
+    expect(adviceBtn).toBeEnabled();
+    fireEvent.click(adviceBtn);
+
+    expect(
+      await screen.findByText(/سلام رفیق! امروز دوشنبه ۱۶ آذر بود/)
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "ماه قبل" }));
     expect(fetchSpy.mock.calls.length).toBeGreaterThanOrEqual(4);

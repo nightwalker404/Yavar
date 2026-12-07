@@ -198,3 +198,68 @@ def jalali_month_range_utc(jy: int, jm: int) -> tuple[datetime, datetime, int]:
     if end_tehran < start_tehran + timedelta(days=28):
         raise ValueError("Invalid Jalali month boundaries")
     return start_tehran.astimezone(UTC), end_tehran.astimezone(UTC), days
+
+
+JALALI_MONTH_NAMES_FA: tuple[str, ...] = (
+    "فروردین",
+    "اردیبهشت",
+    "خرداد",
+    "تیر",
+    "مرداد",
+    "شهریور",
+    "مهر",
+    "آبان",
+    "آذر",
+    "دی",
+    "بهمن",
+    "اسفند",
+)
+PERSIAN_WEEKDAYS: tuple[str, ...] = (
+    "دوشنبه",
+    "سه‌شنبه",
+    "چهارشنبه",
+    "پنج‌شنبه",
+    "جمعه",
+    "شنبه",
+    "یکشنبه",
+)
+_ENGLISH_WEEKDAYS: tuple[str, ...] = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
+
+
+def format_jalali_month_label_fa(jy: int, jm: int) -> str:
+    """Return human-readable Persian Jalali month label like 'آذر 1405'."""
+    return f"{JALALI_MONTH_NAMES_FA[jm - 1]} {jy}"
+
+
+def format_jalali_date_fa(occurred_at: datetime) -> str:
+    """Return human-readable Tehran Jalali date label like '16 آذر 1405'."""
+    jy, jm, jd = tehran_jalali_date(occurred_at)
+    return f"{jd} {JALALI_MONTH_NAMES_FA[jm - 1]} {jy}"
+
+
+def tehran_weekday_labels(dt: datetime) -> tuple[str, str]:
+    """Return (Persian weekday, English weekday) in Asia/Tehran."""
+    idx = ensure_utc(dt).astimezone(TEHRAN_TZ).date().weekday()
+    return PERSIAN_WEEKDAYS[idx], _ENGLISH_WEEKDAYS[idx]
+
+
+def time_of_day_fa(dt: datetime) -> str:
+    """Return natural Persian time-of-day label in Asia/Tehran."""
+    hour = ensure_utc(dt).astimezone(TEHRAN_TZ).hour
+    if hour < 5:
+        return "بامداد"
+    if hour < 12:
+        return "صبح"
+    if hour < 15:
+        return "ظهر"
+    if hour < 19:
+        return "عصر"
+    return "شب"

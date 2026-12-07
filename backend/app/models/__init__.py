@@ -1,3 +1,4 @@
+from app.models.ai_advice import AiAdvice
 from app.models.debt import Debt
 from app.models.exchange_rate import RATE_SCALE, STARTER_CURRENCIES, ExchangeRate
 from app.models.insight import INSIGHT_KINDS, Insight
@@ -9,6 +10,7 @@ from app.models.transaction import MAX_AMOUNT_RIAL, Transaction, TransactionTag
 from app.models.user import User
 
 __all__ = [
+    "AiAdvice",
     "Debt",
     "ExchangeRate",
     "INSIGHT_KINDS",
