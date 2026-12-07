@@ -1,7 +1,9 @@
+import csv
+import io
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -176,24 +178,32 @@ def _get_transaction(
     return tx
 
 
-@router.get("", response_model=TransactionListResponse)
-def list_transactions(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-    limit: Annotated[int, Query(ge=1, le=500)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    from_utc: Annotated[datetime | None, Query()] = None,
-    to_utc: Annotated[datetime | None, Query()] = None,
-    tx_type: Annotated[TransactionType | None, Query(alias="type")] = None,
-    tag_id: Annotated[int | None, Query()] = None,
-    min_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
-    max_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
-    q: Annotated[str | None, Query(max_length=200)] = None,
-    sort: Annotated[SortOrder, Query()] = "occurred_at_desc",
-) -> TransactionListResponse:
-    """List active transactions for the current user with filtering and sorting."""
+def _format_toman_csv(amount_rial: int) -> str:
+    whole, rem = divmod(amount_rial, 10)
+    return str(whole) if rem == 0 else f"{whole}.{rem}"
+
+
+def _sanitize_csv_cell(value: str | None) -> str:
+    if not value:
+        return ""
+    if value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
+    return value
+
+
+def _build_transaction_filters(
+    user_id: int,
+    *,
+    from_utc: datetime | None = None,
+    to_utc: datetime | None = None,
+    tx_type: TransactionType | None = None,
+    tag_id: int | None = None,
+    min_amount: int | None = None,
+    max_amount: int | None = None,
+    q: str | None = None,
+) -> list:
     filters = [
-        Transaction.user_id == current_user.id,
+        Transaction.user_id == user_id,
         Transaction.deleted_at.is_(None),
     ]
     if from_utc is not None:
@@ -219,6 +229,120 @@ def list_transactions(
             escaped_q = _escape_like(clean_q)
             filters.append(Transaction.note.is_not(None))
             filters.append(Transaction.note.ilike(f"%{escaped_q}%", escape="\\"))
+    return filters
+
+
+def _order_clauses(sort: SortOrder) -> tuple:
+    return {
+        "occurred_at_desc": (Transaction.occurred_at.desc(), Transaction.id.desc()),
+        "occurred_at_asc": (Transaction.occurred_at.asc(), Transaction.id.asc()),
+        "amount_desc": (Transaction.amount_rial.desc(), Transaction.id.desc()),
+        "amount_asc": (Transaction.amount_rial.asc(), Transaction.id.asc()),
+    }[sort]
+
+
+@router.get("/export")
+def export_transactions_csv(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    from_utc: Annotated[datetime | None, Query()] = None,
+    to_utc: Annotated[datetime | None, Query()] = None,
+    tx_type: Annotated[TransactionType | None, Query(alias="type")] = None,
+    tag_id: Annotated[int | None, Query()] = None,
+    min_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
+    max_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    sort: Annotated[SortOrder, Query()] = "occurred_at_desc",
+) -> Response:
+    """Export filtered active transactions as a UTF-8 CSV file."""
+    filters = _build_transaction_filters(
+        current_user.id,
+        from_utc=from_utc,
+        to_utc=to_utc,
+        tx_type=tx_type,
+        tag_id=tag_id,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        q=q,
+    )
+    rows = db.scalars(
+        select(Transaction)
+        .options(
+            selectinload(Transaction.primary_tag),
+            selectinload(Transaction.extra_tags),
+            selectinload(Transaction.debt),
+        )
+        .where(*filters)
+        .order_by(*_order_clauses(sort))
+    ).all()
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "id",
+            "type",
+            "amount_rial",
+            "amount_toman",
+            "primary_tag",
+            "extra_tags",
+            "occurred_at_utc",
+            "local_date",
+            "debt",
+            "note",
+        ]
+    )
+    for row in rows:
+        extra_names = "; ".join(t.name for t in sorted(row.extra_tags, key=lambda t: t.name))
+        writer.writerow(
+            [
+                row.id,
+                row.type,
+                row.amount_rial,
+                _format_toman_csv(row.amount_rial),
+                _sanitize_csv_cell(row.primary_tag.name),
+                _sanitize_csv_cell(extra_names),
+                ensure_utc(row.occurred_at).isoformat(),
+                row.local_date,
+                _sanitize_csv_cell(row.debt.name if row.debt else None),
+                _sanitize_csv_cell(row.note),
+            ]
+        )
+
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="yavar-transactions.csv"'},
+    )
+
+
+@router.get("", response_model=TransactionListResponse)
+def list_transactions(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    from_utc: Annotated[datetime | None, Query()] = None,
+    to_utc: Annotated[datetime | None, Query()] = None,
+    tx_type: Annotated[TransactionType | None, Query(alias="type")] = None,
+    tag_id: Annotated[int | None, Query()] = None,
+    min_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
+    max_amount: Annotated[int | None, Query(ge=0, le=MAX_AMOUNT_RIAL)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    sort: Annotated[SortOrder, Query()] = "occurred_at_desc",
+) -> TransactionListResponse:
+    """List active transactions for the current user with filtering and sorting."""
+    filters = _build_transaction_filters(
+        current_user.id,
+        from_utc=from_utc,
+        to_utc=to_utc,
+        tx_type=tx_type,
+        tag_id=tag_id,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        q=q,
+    )
 
     agg_row = db.execute(
         select(
@@ -238,13 +362,6 @@ def list_transactions(
     total_income_rial = int(agg_row[1] or 0)
     total_expense_rial = int(agg_row[2] or 0)
 
-    order_clauses = {
-        "occurred_at_desc": (Transaction.occurred_at.desc(), Transaction.id.desc()),
-        "occurred_at_asc": (Transaction.occurred_at.asc(), Transaction.id.asc()),
-        "amount_desc": (Transaction.amount_rial.desc(), Transaction.id.desc()),
-        "amount_asc": (Transaction.amount_rial.asc(), Transaction.id.asc()),
-    }[sort]
-
     rows = db.scalars(
         select(Transaction)
         .options(
@@ -253,7 +370,7 @@ def list_transactions(
             selectinload(Transaction.debt),
         )
         .where(*filters)
-        .order_by(*order_clauses)
+        .order_by(*_order_clauses(sort))
         .offset(offset)
         .limit(limit)
     ).all()

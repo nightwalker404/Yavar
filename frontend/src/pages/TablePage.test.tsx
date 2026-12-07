@@ -183,6 +183,16 @@ describe("TablePage", () => {
       expect(lastGetUrl).toContain("limit=50");
     });
 
+    const csvLink = screen.getByRole("link", { name: "خروجی CSV" });
+    expect(csvLink).toHaveAttribute(
+      "href",
+      expect.stringContaining("/api/transactions/export?")
+    );
+    expect(csvLink).toHaveAttribute(
+      "href",
+      expect.stringContaining("type=expense")
+    );
+
     // Pagination next page sends offset=50
     fireEvent.click(await screen.findByRole("button", { name: "صفحه بعد" }));
     await waitFor(() => {

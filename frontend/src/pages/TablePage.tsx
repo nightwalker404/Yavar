@@ -11,6 +11,7 @@ import { UndoToast } from "../components/UndoToast";
 import {
   fetchTags,
   fetchTransactions,
+  getTransactionsExportUrl,
   restoreTransaction,
   softDeleteTransaction,
   type ListTransactionsParams,
@@ -198,6 +199,21 @@ export function TablePage({ unit }: TablePageProps) {
   const filterValidationError =
     dateBounds.error ?? parsedMin.error ?? parsedMax.error ?? null;
 
+  const exportUrl = useMemo(
+    () =>
+      getTransactionsExportUrl({
+        fromUtc: queryParams.fromUtc,
+        toUtc: queryParams.toUtc,
+        type: queryParams.type,
+        tagId: queryParams.tagId,
+        minAmount: queryParams.minAmount,
+        maxAmount: queryParams.maxAmount,
+        q: queryParams.q,
+        sort: queryParams.sort,
+      }),
+    [queryParams]
+  );
+
   return (
     <div className="space-y-4 pb-20">
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -309,6 +325,14 @@ export function TablePage({ unit }: TablePageProps) {
           >
             {showAdvanced ? "بستن فیلتر مبلغ" : "بازه مبلغ"}
           </button>
+
+          <a
+            href={exportUrl}
+            download="yavar-transactions.csv"
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            خروجی CSV
+          </a>
 
           {hasActiveFilters && (
             <button

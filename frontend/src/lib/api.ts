@@ -263,9 +263,7 @@ export function createTag(name: string, color?: string): Promise<Tag> {
   });
 }
 
-export function fetchTransactions(
-  params: ListTransactionsParams = {}
-): Promise<TransactionListResponse> {
+function buildTransactionsQuery(params: ListTransactionsParams): string {
   const query = new URLSearchParams();
   if (params.limit !== undefined) query.set("limit", String(params.limit));
   if (params.offset !== undefined) query.set("offset", String(params.offset));
@@ -279,8 +277,22 @@ export function fetchTransactions(
     query.set("max_amount", String(params.maxAmount));
   if (params.q) query.set("q", params.q);
   if (params.sort) query.set("sort", params.sort);
-  const suffix = query.toString() ? `?${query.toString()}` : "";
-  return apiRequest<TransactionListResponse>(`/transactions${suffix}`);
+  const str = query.toString();
+  return str ? `?${str}` : "";
+}
+
+export function fetchTransactions(
+  params: ListTransactionsParams = {}
+): Promise<TransactionListResponse> {
+  return apiRequest<TransactionListResponse>(
+    `/transactions${buildTransactionsQuery(params)}`
+  );
+}
+
+export function getTransactionsExportUrl(
+  params: Omit<ListTransactionsParams, "limit" | "offset"> = {}
+): string {
+  return `/api/transactions/export${buildTransactionsQuery(params)}`;
 }
 
 export function createTransaction(
