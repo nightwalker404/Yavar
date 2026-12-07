@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
 from app.db import ensure_utc, get_db
@@ -77,23 +77,23 @@ def _validate_palette_color(color: str) -> str:
     return clean
 
 
-def _get_user_tag(db: Session, user_id: int, tag_id: int) -> Tag:
-    tag = db.scalar(select(Tag).where(Tag.id == tag_id, Tag.user_id == user_id))
+async def _get_user_tag(db: AsyncSession, user_id: int, tag_id: int) -> Tag:
+    tag = await db.scalar(select(Tag).where(Tag.id == tag_id, Tag.user_id == user_id))
     if tag is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found")
     return tag
 
 
 @router.get("/palette", response_model=list[str])
-def get_tag_palette() -> list[str]:
+async def get_tag_palette() -> list[str]:
     """Return the fixed palette of allowed tag colors."""
     return list(TAG_PALETTE)
 
 
 @router.get("", response_model=list[TagOut])
-def list_tags(
+async def list_tags(
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
     include_archived: Annotated[bool, Query()] = False,
 ) -> list[TagOut]:
     """List tags belonging to the current user."""
@@ -101,20 +101,22 @@ def list_tags(
     if not include_archived:
         stmt = stmt.where(Tag.is_archived.is_(False))
     stmt = stmt.order_by(Tag.is_archived.asc(), Tag.name.asc())
-    tags = db.scalars(stmt).all()
+    tags = (await db.scalars(stmt)).all()
     return [TagOut.from_orm_tag(tag) for tag in tags]
 
 
 @router.post("", response_model=TagOut, status_code=status.HTTP_201_CREATED)
-def create_tag(
+async def create_tag(
     payload: TagCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TagOut:
     """Create a new tag with a unique normalized name per user."""
     clean_name = _normalize_and_validate_name(payload.name)
 
-    existing = db.scalar(select(Tag).where(Tag.user_id == current_user.id, Tag.name == clean_name))
+    existing = await db.scalar(
+        select(Tag).where(Tag.user_id == current_user.id, Tag.name == clean_name)
+    )
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -124,31 +126,31 @@ def create_tag(
     if payload.color is not None:
         color = _validate_palette_color(payload.color)
     else:
-        existing_count = db.scalar(
+        existing_count = await db.scalar(
             select(func.count()).select_from(Tag).where(Tag.user_id == current_user.id)
         )
         color = TAG_PALETTE[(existing_count or 0) % len(TAG_PALETTE)]
 
     tag = Tag(user_id=current_user.id, name=clean_name, color=color, is_archived=False)
     db.add(tag)
-    db.commit()
-    db.refresh(tag)
+    await db.commit()
+    await db.refresh(tag)
     return TagOut.from_orm_tag(tag)
 
 
 @router.patch("/{tag_id}", response_model=TagOut)
-def update_tag(
+async def update_tag(
     tag_id: int,
     payload: TagUpdateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TagOut:
     """Update a tag's name, color, or archive state."""
-    tag = _get_user_tag(db, current_user.id, tag_id)
+    tag = await _get_user_tag(db, current_user.id, tag_id)
 
     if payload.name is not None:
         clean_name = _normalize_and_validate_name(payload.name)
-        duplicate = db.scalar(
+        duplicate = await db.scalar(
             select(Tag).where(
                 Tag.user_id == current_user.id,
                 Tag.name == clean_name,
@@ -168,24 +170,24 @@ def update_tag(
     if payload.is_archived is not None:
         tag.is_archived = payload.is_archived
 
-    db.commit()
-    db.refresh(tag)
+    await db.commit()
+    await db.refresh(tag)
     return TagOut.from_orm_tag(tag)
 
 
 @router.delete("/{tag_id}", response_model=DeleteStatusResponse)
-def delete_tag(
+async def delete_tag(
     tag_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DeleteStatusResponse:
     """Delete an unused tag; reject tags referenced by any transaction."""
-    tag = _get_user_tag(db, current_user.id, tag_id)
+    tag = await _get_user_tag(db, current_user.id, tag_id)
 
-    used_primary = db.scalar(
+    used_primary = await db.scalar(
         select(Transaction.id).where(Transaction.primary_tag_id == tag.id).limit(1)
     )
-    used_extra = db.scalar(
+    used_extra = await db.scalar(
         select(TransactionTag.transaction_id).where(TransactionTag.tag_id == tag.id).limit(1)
     )
     if used_primary is not None or used_extra is not None:
@@ -194,6 +196,6 @@ def delete_tag(
             detail="Tag is in use and cannot be deleted; archive it instead.",
         )
 
-    db.delete(tag)
-    db.commit()
+    await db.delete(tag)
+    await db.commit()
     return DeleteStatusResponse(status="ok", id=tag_id)

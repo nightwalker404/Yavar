@@ -5,7 +5,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import get_current_user
 from app.db import ensure_utc, get_db
@@ -108,30 +109,28 @@ def _parse_buckets(raw_buckets: list[str] | None) -> list[_ParsedBucket]:
     return parsed
 
 
-def _period_totals(
-    db: Session,
+async def _period_totals(
+    db: AsyncSession,
     user_id: int,
     from_dt: datetime,
     to_dt: datetime,
 ) -> tuple[int, int, int, int, int]:
-    row = db.execute(
-        select(
-            func.coalesce(
-                func.sum(case((Transaction.type == "income", Transaction.amount_rial), else_=0)),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((Transaction.type == "expense", Transaction.amount_rial), else_=0)),
-                0,
-            ),
-            func.coalesce(func.sum(case((Transaction.type == "income", 1), else_=0)), 0),
-            func.coalesce(func.sum(case((Transaction.type == "expense", 1), else_=0)), 0),
-            func.count(Transaction.id),
-        ).where(
-            Transaction.user_id == user_id,
-            Transaction.deleted_at.is_(None),
-            Transaction.occurred_at >= from_dt,
-            Transaction.occurred_at < to_dt,
+    income_case = case((Transaction.type == "income", Transaction.amount_rial), else_=0)
+    expense_case = case((Transaction.type == "expense", Transaction.amount_rial), else_=0)
+    row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(income_case), 0),
+                func.coalesce(func.sum(expense_case), 0),
+                func.coalesce(func.sum(case((Transaction.type == "income", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((Transaction.type == "expense", 1), else_=0)), 0),
+                func.count(Transaction.id),
+            ).where(
+                Transaction.user_id == user_id,
+                Transaction.deleted_at.is_(None),
+                Transaction.occurred_at >= from_dt,
+                Transaction.occurred_at < to_dt,
+            )
         )
     ).one()
     return (
@@ -144,9 +143,9 @@ def _period_totals(
 
 
 @router.get("/summary", response_model=ReportSummaryResponse)
-def get_report_summary(
+async def get_report_summary(
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
     from_utc: Annotated[datetime, Query()],
     to_utc: Annotated[datetime, Query()],
     prev_from_utc: Annotated[datetime | None, Query()] = None,
@@ -183,52 +182,60 @@ def get_report_summary(
         days if days is not None else max(1, round((to_dt - from_dt).total_seconds() / 86400))
     )
 
-    total_income_rial, total_expense_rial, income_count, expense_count, tx_count = _period_totals(
-        db, current_user.id, from_dt, to_dt
-    )
+    (
+        total_income_rial,
+        total_expense_rial,
+        income_count,
+        expense_count,
+        tx_count,
+    ) = await _period_totals(db, current_user.id, from_dt, to_dt)
     net_rial = total_income_rial - total_expense_rial
     daily_average_rial = round(total_expense_rial / period_days)
     income_spent_percent = (
         round((total_expense_rial / total_income_rial) * 100, 1) if total_income_rial > 0 else None
     )
 
-    daily_rows = db.execute(
-        select(
-            Transaction.local_date,
-            func.coalesce(func.sum(Transaction.amount_rial), 0),
+    daily_rows = (
+        await db.execute(
+            select(
+                Transaction.local_date,
+                func.coalesce(func.sum(Transaction.amount_rial), 0),
+            )
+            .where(
+                Transaction.user_id == current_user.id,
+                Transaction.deleted_at.is_(None),
+                Transaction.type == "expense",
+                Transaction.occurred_at >= from_dt,
+                Transaction.occurred_at < to_dt,
+            )
+            .group_by(Transaction.local_date)
+            .order_by(Transaction.local_date.asc())
         )
-        .where(
-            Transaction.user_id == current_user.id,
-            Transaction.deleted_at.is_(None),
-            Transaction.type == "expense",
-            Transaction.occurred_at >= from_dt,
-            Transaction.occurred_at < to_dt,
-        )
-        .group_by(Transaction.local_date)
-        .order_by(Transaction.local_date.asc())
     ).all()
     daily_spend = [
         DailySpendItem(local_date=str(row[0]), amount_rial=int(row[1] or 0)) for row in daily_rows
     ]
 
-    tag_rows = db.execute(
-        select(
-            Tag.id,
-            Tag.name,
-            Tag.color,
-            func.coalesce(func.sum(Transaction.amount_rial), 0).label("amount_sum"),
-            func.count(Transaction.id).label("tx_count"),
+    tag_rows = (
+        await db.execute(
+            select(
+                Tag.id,
+                Tag.name,
+                Tag.color,
+                func.coalesce(func.sum(Transaction.amount_rial), 0).label("amount_sum"),
+                func.count(Transaction.id).label("tx_count"),
+            )
+            .join(Transaction, Transaction.primary_tag_id == Tag.id)
+            .where(
+                Transaction.user_id == current_user.id,
+                Transaction.deleted_at.is_(None),
+                Transaction.type == "expense",
+                Transaction.occurred_at >= from_dt,
+                Transaction.occurred_at < to_dt,
+            )
+            .group_by(Tag.id, Tag.name, Tag.color)
+            .order_by(func.sum(Transaction.amount_rial).desc(), Tag.name.asc())
         )
-        .join(Transaction, Transaction.primary_tag_id == Tag.id)
-        .where(
-            Transaction.user_id == current_user.id,
-            Transaction.deleted_at.is_(None),
-            Transaction.type == "expense",
-            Transaction.occurred_at >= from_dt,
-            Transaction.occurred_at < to_dt,
-        )
-        .group_by(Tag.id, Tag.name, Tag.color)
-        .order_by(func.sum(Transaction.amount_rial).desc(), Tag.name.asc())
     ).all()
 
     tag_breakdown = [
@@ -247,30 +254,34 @@ def get_report_summary(
         for row in tag_rows
     ]
 
-    biggest_rows = db.scalars(
-        select(Transaction)
-        .options(
-            selectinload(Transaction.primary_tag),
-            selectinload(Transaction.extra_tags),
-            selectinload(Transaction.debt),
+    biggest_rows = (
+        await db.scalars(
+            select(Transaction)
+            .options(
+                selectinload(Transaction.primary_tag),
+                selectinload(Transaction.extra_tags),
+                selectinload(Transaction.debt),
+            )
+            .where(
+                Transaction.user_id == current_user.id,
+                Transaction.deleted_at.is_(None),
+                Transaction.type == "expense",
+                Transaction.occurred_at >= from_dt,
+                Transaction.occurred_at < to_dt,
+            )
+            .order_by(
+                Transaction.amount_rial.desc(),
+                Transaction.occurred_at.desc(),
+                Transaction.id.desc(),
+            )
+            .limit(5)
         )
-        .where(
-            Transaction.user_id == current_user.id,
-            Transaction.deleted_at.is_(None),
-            Transaction.type == "expense",
-            Transaction.occurred_at >= from_dt,
-            Transaction.occurred_at < to_dt,
-        )
-        .order_by(
-            Transaction.amount_rial.desc(), Transaction.occurred_at.desc(), Transaction.id.desc()
-        )
-        .limit(5)
     ).all()
     biggest_expenses = [TransactionOut.from_orm_tx(tx) for tx in biggest_rows]
 
     previous_period: PreviousPeriodComparison | None = None
     if prev_from_dt is not None and prev_to_dt is not None:
-        prev_income, prev_expense, _, _, _ = _period_totals(
+        prev_income, prev_expense, _, _, _ = await _period_totals(
             db, current_user.id, prev_from_dt, prev_to_dt
         )
         change_rial = total_expense_rial - prev_expense
@@ -287,12 +298,14 @@ def get_report_summary(
     if parsed_buckets:
         min_from = min(item.from_dt for item in parsed_buckets)
         max_to = max(item.to_dt for item in parsed_buckets)
-        span_rows = db.execute(
-            select(Transaction.type, Transaction.amount_rial, Transaction.occurred_at).where(
-                Transaction.user_id == current_user.id,
-                Transaction.deleted_at.is_(None),
-                Transaction.occurred_at >= min_from,
-                Transaction.occurred_at < max_to,
+        span_rows = (
+            await db.execute(
+                select(Transaction.type, Transaction.amount_rial, Transaction.occurred_at).where(
+                    Transaction.user_id == current_user.id,
+                    Transaction.deleted_at.is_(None),
+                    Transaction.occurred_at >= min_from,
+                    Transaction.occurred_at < max_to,
+                )
             )
         ).all()
 

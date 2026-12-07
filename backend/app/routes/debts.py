@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
 from app.db import ensure_utc, get_db, utcnow
@@ -108,37 +108,41 @@ def _normalize_debt_note(note: str | None) -> str | None:
     return clean
 
 
-def _get_user_debt(db: Session, user_id: int, debt_id: int) -> Debt:
-    debt = db.scalar(select(Debt).where(Debt.id == debt_id, Debt.user_id == user_id))
+async def _get_user_debt(db: AsyncSession, user_id: int, debt_id: int) -> Debt:
+    debt = await db.scalar(select(Debt).where(Debt.id == debt_id, Debt.user_id == user_id))
     if debt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Debt not found")
     return debt
 
 
 @router.get("", response_model=DebtListResponse)
-def list_debts(
+async def list_debts(
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
     order: Annotated[DebtPayoffOrder, Query()] = "highest_balance",
 ) -> DebtListResponse:
     """List user debts with calculated remaining balances and payoff ordering."""
-    debts = db.scalars(
-        select(Debt).where(Debt.user_id == current_user.id).order_by(Debt.id.asc())
+    debts = (
+        await db.scalars(
+            select(Debt).where(Debt.user_id == current_user.id).order_by(Debt.id.asc())
+        )
     ).all()
 
-    payment_rows = db.execute(
-        select(
-            Transaction.debt_id,
-            func.coalesce(func.sum(Transaction.amount_rial), 0),
-            func.count(Transaction.id),
+    payment_rows = (
+        await db.execute(
+            select(
+                Transaction.debt_id,
+                func.coalesce(func.sum(Transaction.amount_rial), 0),
+                func.count(Transaction.id),
+            )
+            .where(
+                Transaction.user_id == current_user.id,
+                Transaction.debt_id.is_not(None),
+                Transaction.deleted_at.is_(None),
+                Transaction.type == "expense",
+            )
+            .group_by(Transaction.debt_id)
         )
-        .where(
-            Transaction.user_id == current_user.id,
-            Transaction.debt_id.is_not(None),
-            Transaction.deleted_at.is_(None),
-            Transaction.type == "expense",
-        )
-        .group_by(Transaction.debt_id)
     ).all()
     payments_by_debt: dict[int, tuple[int, int]] = {
         int(row[0]): (int(row[1] or 0), int(row[2] or 0)) for row in payment_rows
@@ -169,10 +173,10 @@ def list_debts(
 
 
 @router.post("", response_model=DebtOut, status_code=status.HTTP_201_CREATED)
-def create_debt(
+async def create_debt(
     payload: DebtCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DebtOut:
     """Create a new debt for the current user."""
     now = utcnow()
@@ -186,21 +190,21 @@ def create_debt(
         updated_at=now,
     )
     db.add(debt)
-    db.commit()
-    db.refresh(debt)
+    await db.commit()
+    await db.refresh(debt)
     return DebtOut.from_debt(debt, paid_rial=0, payment_count=0)
 
 
 @router.patch("/{debt_id}", response_model=DebtOut)
-def update_debt(
+async def update_debt(
     debt_id: int,
     payload: DebtUpdateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DebtOut:
     """Update a debt while ensuring total_rial never drops below already paid amount."""
-    debt = _get_user_debt(db, current_user.id, debt_id)
-    paid_rial, payment_count = get_debt_paid_summary(db, debt.id)
+    debt = await _get_user_debt(db, current_user.id, debt_id)
+    paid_rial, payment_count = await get_debt_paid_summary(db, debt.id)
 
     if payload.name is not None:
         debt.name = _normalize_debt_name(payload.name)
@@ -220,27 +224,29 @@ def update_debt(
         debt.due_date = ensure_utc(payload.due_date) if payload.due_date is not None else None
 
     debt.updated_at = utcnow()
-    db.commit()
-    db.refresh(debt)
+    await db.commit()
+    await db.refresh(debt)
     return DebtOut.from_debt(debt, paid_rial=paid_rial, payment_count=payment_count)
 
 
 @router.delete("/{debt_id}", response_model=DebtDeleteResponse)
-def delete_debt(
+async def delete_debt(
     debt_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> DebtDeleteResponse:
     """Delete a debt that has no linked transactions."""
-    debt = _get_user_debt(db, current_user.id, debt_id)
+    debt = await _get_user_debt(db, current_user.id, debt_id)
 
-    linked_tx = db.scalar(select(Transaction.id).where(Transaction.debt_id == debt.id).limit(1))
+    linked_tx = await db.scalar(
+        select(Transaction.id).where(Transaction.debt_id == debt.id).limit(1)
+    )
     if linked_tx is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot delete a debt that has linked payments",
         )
 
-    db.delete(debt)
-    db.commit()
+    await db.delete(debt)
+    await db.commit()
     return DebtDeleteResponse(status="ok", id=debt_id)

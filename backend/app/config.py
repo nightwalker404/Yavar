@@ -1,25 +1,34 @@
-import os
-from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from dotenv import load_dotenv
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ROOT_DIR = BACKEND_DIR.parent
-load_dotenv(ROOT_DIR / ".env")
 
 
-@dataclass(frozen=True)
-class Settings:
-    app_env: str
-    database_url: str
-    session_cookie_name: str
-    session_ttl_days: int
-    rate_limit_max_attempts: int
-    rate_limit_window_seconds: int
-    csrf_header_name: str
-    frontend_dist_dir: Path
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ROOT_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: Literal["development", "production", "test"] = "development"
+    secret_key: str = "change-me-to-a-long-random-secret"
+    database_url: str = "postgresql+asyncpg://yavar:yavar@127.0.0.1:5432/yavar"
+    postgres_user: str = "yavar"
+    postgres_password: str = "yavar"
+    postgres_db: str = "yavar"
+    log_level: str = "INFO"
+
+    session_cookie_name: str = "yavar_session"
+    session_ttl_days: int = 30
+    rate_limit_max_attempts: int = 5
+    rate_limit_window_seconds: int = 600
+    csrf_header_name: str = "X-Requested-With"
+    frontend_dist_dir: Path = ROOT_DIR / "frontend" / "dist"
 
     @property
     def is_production(self) -> bool:
@@ -28,16 +37,5 @@ class Settings:
 
 @lru_cache
 def get_settings() -> Settings:
-    default_db_path = ROOT_DIR / "data" / "yavar.db"
-    app_env = os.getenv("APP_ENV", "development").strip().lower()
-    database_url = os.getenv("DATABASE_URL", f"sqlite:///{default_db_path}").strip()
-    return Settings(
-        app_env=app_env,
-        database_url=database_url,
-        session_cookie_name="yavar_session",
-        session_ttl_days=30,
-        rate_limit_max_attempts=5,
-        rate_limit_window_seconds=600,
-        csrf_header_name="X-Requested-With",
-        frontend_dist_dir=ROOT_DIR / "frontend" / "dist",
-    )
+    """Return cached application settings loaded from environment / .env."""
+    return Settings()

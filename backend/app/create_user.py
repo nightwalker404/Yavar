@@ -1,16 +1,17 @@
 import argparse
+import asyncio
 import getpass
 import sys
 
 from sqlalchemy import select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
-from app.auth.passwords import hash_password
+from app.auth.passwords import hash_password_async
 from app.db import get_session_factory
 from app.models.user import User
 
 
-def create_user(username: str, password: str) -> User:
+async def create_user(username: str, password: str) -> User:
     """Create a user in the database with an Argon2-hashed password."""
     clean_username = username.strip()
     if not clean_username:
@@ -21,16 +22,34 @@ def create_user(username: str, password: str) -> User:
         raise ValueError("Password cannot be empty")
 
     session_factory = get_session_factory()
-    with session_factory() as db:
-        existing = db.scalar(select(User).where(User.username == clean_username))
+    async with session_factory() as db:
+        existing = await db.scalar(select(User).where(User.username == clean_username))
         if existing is not None:
             raise ValueError(f"User '{clean_username}' already exists")
 
-        user = User(username=clean_username, password_hash=hash_password(password))
+        password_hash = await hash_password_async(password)
+        user = User(username=clean_username, password_hash=password_hash)
         db.add(user)
-        db.commit()
-        db.refresh(user)
+        await db.commit()
+        await db.refresh(user)
         return user
+
+
+async def _run_cli(username: str, password: str) -> int:
+    try:
+        user = await create_user(username, password)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (OperationalError, ProgrammingError):
+        print(
+            "Error: database tables are not initialized. Run 'alembic upgrade head' first.",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"Created user '{user.username}' (id={user.id}).")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,20 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Error: passwords do not match.", file=sys.stderr)
             return 1
 
-    try:
-        user = create_user(username, password)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-    except OperationalError:
-        print(
-            "Error: database tables are not initialized. Run 'alembic upgrade head' first.",
-            file=sys.stderr,
-        )
-        return 1
-
-    print(f"Created user '{user.username}' (id={user.id}).")
-    return 0
+    return asyncio.run(_run_cli(username, password))
 
 
 if __name__ == "__main__":

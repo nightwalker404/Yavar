@@ -1,12 +1,18 @@
-from collections.abc import Generator
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import event
 from sqlalchemy.engine import make_url
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool, StaticPool
 
 from app.config import get_settings
 
@@ -21,14 +27,18 @@ def utcnow() -> datetime:
 
 
 def ensure_utc(dt: datetime) -> datetime:
-    """Normalize naive datetimes loaded from SQLite as UTC."""
+    """Normalize naive datetimes as UTC."""
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
 
 
-def create_db_engine(database_url: str) -> Engine:
-    """Create a SQLAlchemy engine configured for SQLite WAL + foreign keys."""
+def create_async_app_engine(
+    database_url: str,
+    *,
+    use_null_pool: bool = False,
+) -> AsyncEngine:
+    """Create an async SQLAlchemy 2.0 engine for PostgreSQL (asyncpg) or SQLite (aiosqlite)."""
     url = make_url(database_url)
     kwargs: dict[str, Any] = {}
 
@@ -38,13 +48,20 @@ def create_db_engine(database_url: str) -> Engine:
         if is_memory:
             kwargs["poolclass"] = StaticPool
         else:
+            if use_null_pool:
+                kwargs["poolclass"] = NullPool
             Path(url.database).parent.mkdir(parents=True, exist_ok=True)
+    else:
+        if use_null_pool:
+            kwargs["poolclass"] = NullPool
+        else:
+            kwargs["pool_pre_ping"] = True
 
-    engine = create_engine(database_url, **kwargs)
+    engine = create_async_engine(database_url, **kwargs)
 
     if url.drivername.startswith("sqlite"):
 
-        @event.listens_for(engine, "connect")
+        @event.listens_for(engine.sync_engine, "connect")
         def _set_sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) -> None:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
@@ -54,23 +71,23 @@ def create_db_engine(database_url: str) -> Engine:
     return engine
 
 
-_engine: Engine | None = None
-_session_factory: sessionmaker[Session] | None = None
+_engine: AsyncEngine | None = None
+_session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
-def get_engine() -> Engine:
-    """Return the singleton application database engine."""
+def get_engine() -> AsyncEngine:
+    """Return the singleton async application database engine."""
     global _engine
     if _engine is None:
-        _engine = create_db_engine(get_settings().database_url)
+        _engine = create_async_app_engine(get_settings().database_url)
     return _engine
 
 
-def get_session_factory() -> sessionmaker[Session]:
-    """Return the singleton SQLAlchemy session factory."""
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Return the singleton async SQLAlchemy session factory."""
     global _session_factory
     if _session_factory is None:
-        _session_factory = sessionmaker(
+        _session_factory = async_sessionmaker(
             bind=get_engine(),
             autoflush=False,
             expire_on_commit=False,
@@ -78,10 +95,7 @@ def get_session_factory() -> sessionmaker[Session]:
     return _session_factory
 
 
-def get_db() -> Generator[Session, None, None]:
-    """Yield a request-scoped database session."""
-    db = get_session_factory()()
-    try:
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """Yield a request-scoped async database session."""
+    async with get_session_factory()() as db:
         yield db
-    finally:
-        db.close()

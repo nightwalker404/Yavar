@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.sessions import get_session_by_token
 from app.config import get_settings
@@ -9,9 +9,9 @@ from app.db import get_db
 from app.models.user import User
 
 
-def get_current_user(
+async def get_current_user(
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
     """Authenticate the current user from the session cookie."""
     settings = get_settings()
@@ -22,14 +22,14 @@ def get_current_user(
             detail="Not authenticated",
         )
 
-    session_row = get_session_by_token(db, token)
+    session_row = await get_session_by_token(db, token)
     if session_row is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session",
         )
 
-    user = db.get(User, session_row.user_id)
+    user = await db.get(User, session_row.user_id)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

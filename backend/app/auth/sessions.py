@@ -3,7 +3,7 @@ import secrets
 from datetime import timedelta
 
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import ensure_utc, utcnow
 from app.models.session import UserSession
@@ -19,7 +19,11 @@ def hash_session_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def create_session(db: Session, user_id: int, ttl_days: int = 30) -> tuple[str, UserSession]:
+async def create_session(
+    db: AsyncSession,
+    user_id: int,
+    ttl_days: int = 30,
+) -> tuple[str, UserSession]:
     """Create and persist a new session, returning (raw_token, session_row)."""
     raw_token = generate_session_token()
     now = utcnow()
@@ -30,30 +34,30 @@ def create_session(db: Session, user_id: int, ttl_days: int = 30) -> tuple[str, 
         expires_at=now + timedelta(days=ttl_days),
     )
     db.add(session_row)
-    db.commit()
-    db.refresh(session_row)
+    await db.commit()
+    await db.refresh(session_row)
     return raw_token, session_row
 
 
-def get_session_by_token(db: Session, token: str) -> UserSession | None:
+async def get_session_by_token(db: AsyncSession, token: str) -> UserSession | None:
     """Look up an active session by raw token, deleting it if expired."""
     if not token:
         return None
     token_hash = hash_session_token(token)
-    session_row = db.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
+    session_row = await db.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
     if session_row is None:
         return None
     if ensure_utc(session_row.expires_at) <= utcnow():
-        db.delete(session_row)
-        db.commit()
+        await db.delete(session_row)
+        await db.commit()
         return None
     return session_row
 
 
-def delete_session_by_token(db: Session, token: str) -> None:
+async def delete_session_by_token(db: AsyncSession, token: str) -> None:
     """Delete any session matching the raw token."""
     if not token:
         return
     token_hash = hash_session_token(token)
-    db.execute(delete(UserSession).where(UserSession.token_hash == token_hash))
-    db.commit()
+    await db.execute(delete(UserSession).where(UserSession.token_hash == token_hash))
+    await db.commit()

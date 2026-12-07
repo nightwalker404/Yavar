@@ -6,7 +6,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import case, func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import get_current_user
 from app.db import ensure_utc, get_db, utcnow
@@ -121,8 +122,8 @@ def _normalize_note(note: str | None) -> str | None:
     return clean
 
 
-def _resolve_tags(
-    db: Session,
+async def _resolve_tags(
+    db: AsyncSession,
     user_id: int,
     primary_tag_id: int,
     extra_tag_ids: list[int],
@@ -137,7 +138,7 @@ def _resolve_tags(
             unique_extra_ids.append(tag_id)
 
     all_ids = [primary_tag_id, *unique_extra_ids]
-    tags = db.scalars(select(Tag).where(Tag.user_id == user_id, Tag.id.in_(all_ids))).all()
+    tags = (await db.scalars(select(Tag).where(Tag.user_id == user_id, Tag.id.in_(all_ids)))).all()
     by_id = {tag.id: tag for tag in tags}
 
     if len(by_id) != len(all_ids):
@@ -154,8 +155,8 @@ def _resolve_tags(
     return by_id[primary_tag_id], [by_id[tag_id] for tag_id in unique_extra_ids]
 
 
-def _get_transaction(
-    db: Session,
+async def _get_transaction(
+    db: AsyncSession,
     user_id: int,
     tx_id: int,
     *,
@@ -172,7 +173,7 @@ def _get_transaction(
     )
     if not include_deleted:
         stmt = stmt.where(Transaction.deleted_at.is_(None))
-    tx = db.scalar(stmt)
+    tx = await db.scalar(stmt)
     if tx is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
     return tx
@@ -242,9 +243,9 @@ def _order_clauses(sort: SortOrder) -> tuple:
 
 
 @router.get("/export")
-def export_transactions_csv(
+async def export_transactions_csv(
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
     from_utc: Annotated[datetime | None, Query()] = None,
     to_utc: Annotated[datetime | None, Query()] = None,
     tx_type: Annotated[TransactionType | None, Query(alias="type")] = None,
@@ -265,15 +266,17 @@ def export_transactions_csv(
         max_amount=max_amount,
         q=q,
     )
-    rows = db.scalars(
-        select(Transaction)
-        .options(
-            selectinload(Transaction.primary_tag),
-            selectinload(Transaction.extra_tags),
-            selectinload(Transaction.debt),
+    rows = (
+        await db.scalars(
+            select(Transaction)
+            .options(
+                selectinload(Transaction.primary_tag),
+                selectinload(Transaction.extra_tags),
+                selectinload(Transaction.debt),
+            )
+            .where(*filters)
+            .order_by(*_order_clauses(sort))
         )
-        .where(*filters)
-        .order_by(*_order_clauses(sort))
     ).all()
 
     buf = io.StringIO()
@@ -318,9 +321,9 @@ def export_transactions_csv(
 
 
 @router.get("", response_model=TransactionListResponse)
-def list_transactions(
+async def list_transactions(
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     from_utc: Annotated[datetime | None, Query()] = None,
@@ -344,35 +347,35 @@ def list_transactions(
         q=q,
     )
 
-    agg_row = db.execute(
-        select(
-            func.count(Transaction.id),
-            func.coalesce(
-                func.sum(case((Transaction.type == "income", Transaction.amount_rial), else_=0)),
-                0,
-            ),
-            func.coalesce(
-                func.sum(case((Transaction.type == "expense", Transaction.amount_rial), else_=0)),
-                0,
-            ),
-        ).where(*filters)
+    income_case = case((Transaction.type == "income", Transaction.amount_rial), else_=0)
+    expense_case = case((Transaction.type == "expense", Transaction.amount_rial), else_=0)
+    agg_row = (
+        await db.execute(
+            select(
+                func.count(Transaction.id),
+                func.coalesce(func.sum(income_case), 0),
+                func.coalesce(func.sum(expense_case), 0),
+            ).where(*filters)
+        )
     ).one()
 
     total = int(agg_row[0] or 0)
     total_income_rial = int(agg_row[1] or 0)
     total_expense_rial = int(agg_row[2] or 0)
 
-    rows = db.scalars(
-        select(Transaction)
-        .options(
-            selectinload(Transaction.primary_tag),
-            selectinload(Transaction.extra_tags),
-            selectinload(Transaction.debt),
+    rows = (
+        await db.scalars(
+            select(Transaction)
+            .options(
+                selectinload(Transaction.primary_tag),
+                selectinload(Transaction.extra_tags),
+                selectinload(Transaction.debt),
+            )
+            .where(*filters)
+            .order_by(*_order_clauses(sort))
+            .offset(offset)
+            .limit(limit)
         )
-        .where(*filters)
-        .order_by(*_order_clauses(sort))
-        .offset(offset)
-        .limit(limit)
     ).all()
 
     return TransactionListResponse(
@@ -387,20 +390,20 @@ def list_transactions(
 
 
 @router.post("", response_model=TransactionOut, status_code=status.HTTP_201_CREATED)
-def create_transaction(
+async def create_transaction(
     payload: TransactionCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TransactionOut:
     """Create a transaction with one required primary tag and optional extra tags."""
-    primary_tag, extra_tags = _resolve_tags(
+    primary_tag, extra_tags = await _resolve_tags(
         db,
         current_user.id,
         payload.primary_tag_id,
         payload.extra_tag_ids,
     )
     if payload.debt_id is not None:
-        validate_debt_payment(
+        await validate_debt_payment(
             db,
             current_user.id,
             payload.debt_id,
@@ -423,19 +426,19 @@ def create_transaction(
         extra_tags=extra_tags,
     )
     db.add(tx)
-    db.commit()
-    return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
+    await db.commit()
+    return TransactionOut.from_orm_tx(await _get_transaction(db, current_user.id, tx.id))
 
 
 @router.patch("/{tx_id}", response_model=TransactionOut)
-def update_transaction(
+async def update_transaction(
     tx_id: int,
     payload: TransactionUpdateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TransactionOut:
     """Update an active transaction owned by the current user."""
-    tx = _get_transaction(db, current_user.id, tx_id)
+    tx = await _get_transaction(db, current_user.id, tx_id)
 
     if payload.type is not None:
         tx.type = payload.type
@@ -452,7 +455,7 @@ def update_transaction(
             if payload.extra_tag_ids is not None
             else [tag.id for tag in tx.extra_tags]
         )
-        primary_tag, extra_tags = _resolve_tags(
+        primary_tag, extra_tags = await _resolve_tags(
             db,
             current_user.id,
             next_primary_id,
@@ -472,7 +475,7 @@ def update_transaction(
 
     next_debt_id = payload.debt_id if "debt_id" in payload.model_fields_set else tx.debt_id
     if next_debt_id is not None:
-        validate_debt_payment(
+        await validate_debt_payment(
             db,
             current_user.id,
             next_debt_id,
@@ -483,40 +486,40 @@ def update_transaction(
     tx.debt_id = next_debt_id
 
     tx.updated_at = utcnow()
-    db.commit()
-    return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
+    await db.commit()
+    return TransactionOut.from_orm_tx(await _get_transaction(db, current_user.id, tx.id))
 
 
 @router.delete("/{tx_id}", response_model=TransactionDeleteResponse)
-def soft_delete_transaction(
+async def soft_delete_transaction(
     tx_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TransactionDeleteResponse:
     """Soft-delete a transaction by setting deleted_at."""
-    tx = _get_transaction(db, current_user.id, tx_id)
+    tx = await _get_transaction(db, current_user.id, tx_id)
     now = utcnow()
     tx.deleted_at = now
     tx.updated_at = now
-    db.commit()
+    await db.commit()
     return TransactionDeleteResponse(status="ok", id=tx.id, deleted_at=now)
 
 
 @router.post("/{tx_id}/restore", response_model=TransactionOut)
-def restore_transaction(
+async def restore_transaction(
     tx_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TransactionOut:
     """Restore a soft-deleted transaction for undo."""
-    tx = _get_transaction(db, current_user.id, tx_id, include_deleted=True)
+    tx = await _get_transaction(db, current_user.id, tx_id, include_deleted=True)
     if tx.deleted_at is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Transaction is not deleted",
         )
     if tx.debt_id is not None:
-        validate_debt_payment(
+        await validate_debt_payment(
             db,
             current_user.id,
             tx.debt_id,
@@ -527,5 +530,5 @@ def restore_transaction(
         )
     tx.deleted_at = None
     tx.updated_at = utcnow()
-    db.commit()
-    return TransactionOut.from_orm_tx(_get_transaction(db, current_user.id, tx.id))
+    await db.commit()
+    return TransactionOut.from_orm_tx(await _get_transaction(db, current_user.id, tx.id))
