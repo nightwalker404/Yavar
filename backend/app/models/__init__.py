@@ -1,5 +1,7 @@
 from app.models.debt import Debt
 from app.models.exchange_rate import RATE_SCALE, STARTER_CURRENCIES, ExchangeRate
+from app.models.insight import INSIGHT_KINDS, Insight
+from app.models.job import JOB_STATUSES, Job
 from app.models.session import UserSession
 from app.models.setting import UserSetting
 from app.models.tag import TAG_PALETTE, Tag
@@ -9,6 +11,10 @@ from app.models.user import User
 __all__ = [
     "Debt",
     "ExchangeRate",
+    "INSIGHT_KINDS",
+    "Insight",
+    "JOB_STATUSES",
+    "Job",
     "MAX_AMOUNT_RIAL",
     "RATE_SCALE",
     "STARTER_CURRENCIES",

@@ -11,7 +11,9 @@ from app.db import ensure_utc, get_db, utcnow
 from app.models.debt import Debt
 from app.models.transaction import MAX_AMOUNT_RIAL, Transaction
 from app.models.user import User
+from app.services.dates import jalali_period_from_utc
 from app.services.debts import get_debt_paid_summary
+from app.services.jobs import enqueue_recompute_insights
 from app.services.normalize import normalize_text
 
 router = APIRouter(prefix="/debts", tags=["debts"])
@@ -190,6 +192,14 @@ async def create_debt(
         updated_at=now,
     )
     db.add(debt)
+    await enqueue_recompute_insights(
+        db,
+        user_id=current_user.id,
+        period=jalali_period_from_utc(now),
+        trigger="transaction",
+        force=False,
+        now=now,
+    )
     await db.commit()
     await db.refresh(debt)
     return DebtOut.from_debt(debt, paid_rial=0, payment_count=0)
@@ -223,7 +233,16 @@ async def update_debt(
     if "due_date" in payload.model_fields_set:
         debt.due_date = ensure_utc(payload.due_date) if payload.due_date is not None else None
 
-    debt.updated_at = utcnow()
+    now = utcnow()
+    debt.updated_at = now
+    await enqueue_recompute_insights(
+        db,
+        user_id=current_user.id,
+        period=jalali_period_from_utc(now),
+        trigger="transaction",
+        force=False,
+        now=now,
+    )
     await db.commit()
     await db.refresh(debt)
     return DebtOut.from_debt(debt, paid_rial=paid_rial, payment_count=payment_count)
@@ -247,6 +266,15 @@ async def delete_debt(
             detail="Cannot delete a debt that has linked payments",
         )
 
+    now = utcnow()
     await db.delete(debt)
+    await enqueue_recompute_insights(
+        db,
+        user_id=current_user.id,
+        period=jalali_period_from_utc(now),
+        trigger="transaction",
+        force=False,
+        now=now,
+    )
     await db.commit()
     return DebtDeleteResponse(status="ok", id=debt_id)

@@ -15,8 +15,15 @@ from app.models.tag import Tag
 from app.models.transaction import MAX_AMOUNT_RIAL, Transaction
 from app.models.user import User
 from app.routes.tags import TagOut
-from app.services.dates import to_tehran_local_date
+from app.services.dates import (
+    format_jalali_period,
+    jalali_period_from_utc,
+    parse_jalali_period,
+    shift_jalali_month,
+    to_tehran_local_date,
+)
 from app.services.debts import validate_debt_payment
+from app.services.jobs import enqueue_recompute_insights
 from app.services.normalize import normalize_text
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
@@ -389,6 +396,37 @@ async def list_transactions(
     )
 
 
+async def _enqueue_insight_updates(
+    db: AsyncSession,
+    user_id: int,
+    occurred_timestamps: list[datetime],
+    *,
+    has_debt: bool = False,
+) -> None:
+    now = utcnow()
+    current_period = jalali_period_from_utc(now)
+    periods: set[str] = set()
+    for ts in occurred_timestamps:
+        tx_period = jalali_period_from_utc(ts)
+        periods.add(tx_period)
+        parsed = parse_jalali_period(tx_period)
+        if parsed is not None:
+            next_period = format_jalali_period(*shift_jalali_month(*parsed, 1))
+            if next_period <= current_period:
+                periods.add(next_period)
+    if has_debt:
+        periods.add(current_period)
+    for period in sorted(periods):
+        await enqueue_recompute_insights(
+            db,
+            user_id=user_id,
+            period=period,
+            trigger="transaction",
+            force=False,
+            now=now,
+        )
+
+
 @router.post("", response_model=TransactionOut, status_code=status.HTTP_201_CREATED)
 async def create_transaction(
     payload: TransactionCreateRequest,
@@ -426,6 +464,12 @@ async def create_transaction(
         extra_tags=extra_tags,
     )
     db.add(tx)
+    await _enqueue_insight_updates(
+        db,
+        current_user.id,
+        [occurred_at],
+        has_debt=payload.debt_id is not None,
+    )
     await db.commit()
     return TransactionOut.from_orm_tx(await _get_transaction(db, current_user.id, tx.id))
 
@@ -439,6 +483,8 @@ async def update_transaction(
 ) -> TransactionOut:
     """Update an active transaction owned by the current user."""
     tx = await _get_transaction(db, current_user.id, tx_id)
+    previous_occurred_at = ensure_utc(tx.occurred_at)
+    previous_had_debt = tx.debt_id is not None
 
     if payload.type is not None:
         tx.type = payload.type
@@ -486,6 +532,12 @@ async def update_transaction(
     tx.debt_id = next_debt_id
 
     tx.updated_at = utcnow()
+    await _enqueue_insight_updates(
+        db,
+        current_user.id,
+        [previous_occurred_at, ensure_utc(tx.occurred_at)],
+        has_debt=previous_had_debt or next_debt_id is not None,
+    )
     await db.commit()
     return TransactionOut.from_orm_tx(await _get_transaction(db, current_user.id, tx.id))
 
@@ -501,6 +553,12 @@ async def soft_delete_transaction(
     now = utcnow()
     tx.deleted_at = now
     tx.updated_at = now
+    await _enqueue_insight_updates(
+        db,
+        current_user.id,
+        [ensure_utc(tx.occurred_at)],
+        has_debt=tx.debt_id is not None,
+    )
     await db.commit()
     return TransactionDeleteResponse(status="ok", id=tx.id, deleted_at=now)
 
@@ -530,5 +588,11 @@ async def restore_transaction(
         )
     tx.deleted_at = None
     tx.updated_at = utcnow()
+    await _enqueue_insight_updates(
+        db,
+        current_user.id,
+        [ensure_utc(tx.occurred_at)],
+        has_debt=tx.debt_id is not None,
+    )
     await db.commit()
     return TransactionOut.from_orm_tx(await _get_transaction(db, current_user.id, tx.id))

@@ -52,13 +52,23 @@ services:
       app:
         condition: service_healthy
 
-  # Phase 10 will add:
-  # worker:
-  #   build: .
-  #   command: ["python", "-m", "app.worker"]
-  #   depends_on:
-  #     db:
-  #       condition: service_healthy
+  worker:
+    build:
+      context: .
+      args:
+        REGISTRY_PREFIX: ${REGISTRY_PREFIX:-}
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      SECRET_KEY: ${SECRET_KEY:-change-me-to-a-long-random-secret}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-yavar}:${POSTGRES_PASSWORD:-yavar}@db:5432/${POSTGRES_DB:-yavar}
+    depends_on:
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
 
 volumes:
   yavar_pgdata:

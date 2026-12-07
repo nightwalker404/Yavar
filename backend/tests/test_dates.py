@@ -1,6 +1,15 @@
 from datetime import UTC, datetime
 
-from app.services.dates import to_tehran_local_date
+from app.services.dates import (
+    format_jalali_period,
+    gregorian_to_jalali,
+    jalali_month_length,
+    jalali_month_range_utc,
+    jalali_period_from_utc,
+    jalali_to_gregorian,
+    shift_jalali_month,
+    to_tehran_local_date,
+)
 
 
 def test_tehran_local_date_midnight_edges() -> None:
@@ -29,3 +38,20 @@ def test_tehran_local_date_farvardin_esfand_and_mehr() -> None:
     # Historical DST (1400 Mehr 1 = 2021-09-23, +03:30)
     mehr_1_1400 = datetime(2021, 9, 22, 20, 30, 0, tzinfo=UTC)
     assert to_tehran_local_date(mehr_1_1400) == "2021-09-23"
+
+
+def test_jalali_calendar_conversions_and_month_ranges() -> None:
+    assert jalali_month_length(1403, 12) == 30  # leap year
+    assert jalali_month_length(1404, 12) == 29  # non-leap year
+
+    assert jalali_to_gregorian(1404, 7, 1) == (2025, 9, 23)
+    assert gregorian_to_jalali(2025, 9, 23) == (1404, 7, 1)
+
+    from_utc, to_utc, days = jalali_month_range_utc(1404, 7)
+    assert days == 30
+    assert from_utc == datetime(2025, 9, 22, 20, 30, 0, tzinfo=UTC)
+    assert to_utc == datetime(2025, 10, 22, 20, 30, 0, tzinfo=UTC)
+
+    assert shift_jalali_month(1404, 1, -1) == (1403, 12)
+    assert format_jalali_period(1404, 7) == "1404-07"
+    assert jalali_period_from_utc(datetime(2025, 9, 22, 20, 30, 0, tzinfo=UTC)) == "1404-07"

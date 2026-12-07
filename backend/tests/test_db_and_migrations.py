@@ -28,6 +28,8 @@ def test_alembic_schema_on_postgresql(async_engine: AsyncEngine) -> None:
         "debts",
         "exchange_rates",
         "settings",
+        "jobs",
+        "insights",
         "alembic_version",
     }.issubset(tables)
     assert "debt_id" in tx_cols
