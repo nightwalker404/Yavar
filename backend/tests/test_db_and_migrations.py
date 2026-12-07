@@ -42,8 +42,11 @@ def test_alembic_upgrade_creates_users_and_sessions(tmp_path: Path) -> None:
             "tags",
             "transactions",
             "transaction_tags",
+            "debts",
             "alembic_version",
         }.issubset(tables)
+        tx_cols = {col["name"] for col in inspector.get_columns("transactions")}
+        assert "debt_id" in tx_cols
     finally:
         engine.dispose()
 
