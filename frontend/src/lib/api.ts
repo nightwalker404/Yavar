@@ -1,0 +1,182 @@
+import type { TransactionType } from "./money";
+
+export const MAX_AMOUNT_RIAL = 1_000_000_000_000;
+
+export const TAG_PALETTE = [
+  "#2563eb",
+  "#dc2626",
+  "#16a34a",
+  "#d97706",
+  "#9333ea",
+  "#0891b2",
+  "#db2777",
+  "#4f46e5",
+  "#059669",
+  "#ea580c",
+  "#475569",
+  "#65a30d",
+] as const;
+
+export interface User {
+  id: number;
+  username: string;
+}
+
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  is_archived: boolean;
+  created_at: string;
+}
+
+export interface Transaction {
+  id: number;
+  type: TransactionType;
+  amount_rial: number;
+  primary_tag: Tag;
+  extra_tags: Tag[];
+  occurred_at: string;
+  local_date: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TransactionListResponse {
+  items: Transaction[];
+  total: number;
+}
+
+export interface CreateTransactionInput {
+  type: TransactionType;
+  amount_rial: number;
+  primary_tag_id: number;
+  extra_tag_ids?: number[];
+  occurred_at?: string;
+  note?: string;
+}
+
+export interface ListTransactionsParams {
+  limit?: number;
+  offset?: number;
+  fromUtc?: string;
+  toUtc?: string;
+  type?: TransactionType;
+  tagId?: number;
+  sort?: "occurred_at_desc" | "occurred_at_asc" | "amount_desc" | "amount_asc";
+}
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  const isWrite = method !== "GET" && method !== "HEAD";
+
+  if (isWrite) {
+    headers.set("X-Requested-With", "XMLHttpRequest");
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+  }
+
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    method,
+    headers,
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (typeof body.detail === "string" && body.detail) {
+        detail = body.detail;
+      }
+    } catch {
+      // keep generic error detail
+    }
+    throw new ApiError(response.status, detail);
+  }
+
+  return (await response.json()) as T;
+}
+
+export function fetchMe(): Promise<User> {
+  return apiRequest<User>("/auth/me");
+}
+
+export async function login(username: string, password: string): Promise<User> {
+  const res = await apiRequest<{ user: User }>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+  return res.user;
+}
+
+export function logout(): Promise<{ status: string }> {
+  return apiRequest<{ status: string }>("/auth/logout", {
+    method: "POST",
+  });
+}
+
+export function fetchTags(includeArchived = false): Promise<Tag[]> {
+  const qs = includeArchived ? "?include_archived=true" : "";
+  return apiRequest<Tag[]>(`/tags${qs}`);
+}
+
+export function createTag(name: string, color?: string): Promise<Tag> {
+  return apiRequest<Tag>("/tags", {
+    method: "POST",
+    body: JSON.stringify(color ? { name, color } : { name }),
+  });
+}
+
+export function fetchTransactions(
+  params: ListTransactionsParams = {}
+): Promise<TransactionListResponse> {
+  const query = new URLSearchParams();
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  if (params.offset !== undefined) query.set("offset", String(params.offset));
+  if (params.fromUtc) query.set("from_utc", params.fromUtc);
+  if (params.toUtc) query.set("to_utc", params.toUtc);
+  if (params.type) query.set("type", params.type);
+  if (params.tagId !== undefined) query.set("tag_id", String(params.tagId));
+  if (params.sort) query.set("sort", params.sort);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return apiRequest<TransactionListResponse>(`/transactions${suffix}`);
+}
+
+export function createTransaction(
+  payload: CreateTransactionInput
+): Promise<Transaction> {
+  return apiRequest<Transaction>("/transactions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function softDeleteTransaction(
+  id: number
+): Promise<{ status: string; id: number; deleted_at: string }> {
+  return apiRequest<{ status: string; id: number; deleted_at: string }>(
+    `/transactions/${id}`,
+    { method: "DELETE" }
+  );
+}
+
+export function restoreTransaction(id: number): Promise<Transaction> {
+  return apiRequest<Transaction>(`/transactions/${id}/restore`, {
+    method: "POST",
+  });
+}
