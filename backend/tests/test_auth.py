@@ -185,9 +185,16 @@ def test_production_cookie_secure_and_static_serving(tmp_path: Path, monkeypatch
             assert root_res.status_code == 200
             assert "Yavar Prod" in root_res.text
 
-            spa_res = prod_client.get("/transactions")
+            spa_res = prod_client.get("/transactions", headers={"Accept": "text/html"})
             assert spa_res.status_code == 200
             assert "Yavar Prod" in spa_res.text
+
+            dashboard_res = prod_client.get("/dashboard")
+            assert dashboard_res.status_code == 200
+            assert "Yavar Prod" in dashboard_res.text
+
+            api_tx_res = prod_client.get("/transactions")
+            assert api_tx_res.status_code == 401
 
             asset_res = prod_client.get("/assets/app.js")
             assert asset_res.status_code == 200

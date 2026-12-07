@@ -1,10 +1,13 @@
-from fastapi import APIRouter, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import RequestResponseEndpoint
 
 from app.auth.csrf import enforce_csrf_and_json
 from app.config import get_settings
 from app.routes.auth import router as auth_router
+from app.routes.tags import router as tags_router
+from app.routes.transactions import router as transactions_router
 
 
 def _build_api_router() -> APIRouter:
@@ -16,6 +19,8 @@ def _build_api_router() -> APIRouter:
         return {"status": "ok"}
 
     router.include_router(auth_router)
+    router.include_router(tags_router)
+    router.include_router(transactions_router)
     return router
 
 
@@ -31,15 +36,29 @@ def _mount_frontend(app: FastAPI) -> None:
 
     index_file = dist_dir / "index.html"
 
+    @app.middleware("http")
+    async def _spa_html_navigation(
+        request: Request,
+        call_next: RequestResponseEndpoint,
+    ) -> Response:
+        if request.method in {"GET", "HEAD"}:
+            path = request.url.path
+            is_api = path == "/api" or path.startswith("/api/") or path == "/health"
+            if not is_api and not path.startswith("/assets/"):
+                rel = path.lstrip("/")
+                if rel:
+                    candidate = (dist_dir / rel).resolve()
+                    if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                        return FileResponse(candidate)
+                accept = request.headers.get("accept", "").lower()
+                if (path == "/" or "text/html" in accept) and index_file.is_file():
+                    return FileResponse(index_file)
+        return await call_next(request)
+
     @app.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str) -> FileResponse:
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
-
-        if full_path:
-            candidate = (dist_dir / full_path).resolve()
-            if candidate.is_relative_to(dist_dir) and candidate.is_file():
-                return FileResponse(candidate)
 
         if index_file.is_file():
             return FileResponse(index_file)
