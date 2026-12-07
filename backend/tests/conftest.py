@@ -60,8 +60,8 @@ def async_engine(test_db_url: str) -> Generator[AsyncEngine, None, None]:
         async with engine.begin() as conn:
             await conn.execute(
                 text(
-                    "TRUNCATE TABLE transaction_tags, transactions, debts, tags, sessions, users "
-                    "RESTART IDENTITY CASCADE"
+                    "TRUNCATE TABLE transaction_tags, transactions, debts, tags, "
+                    "exchange_rates, settings, sessions, users RESTART IDENTITY CASCADE"
                 )
             )
 
