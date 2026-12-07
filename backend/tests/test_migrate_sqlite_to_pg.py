@@ -92,6 +92,8 @@ def test_migrate_sqlite_to_postgres_verifies_counts_totals_and_sequences(
         "debts": 1,
         "transactions": 3,
         "transaction_tags": 1,
+        "exchange_rates": 0,
+        "settings": 0,
     }
     assert report.active_income_rial == 1_000_000
     assert report.active_expense_rial == 250_000

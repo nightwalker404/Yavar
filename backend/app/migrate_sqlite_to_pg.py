@@ -12,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.config import ROOT_DIR, get_settings
 from app.db import create_async_app_engine, ensure_utc
 from app.models.debt import Debt
+from app.models.exchange_rate import ExchangeRate
 from app.models.session import UserSession
+from app.models.setting import UserSetting
 from app.models.tag import Tag
 from app.models.transaction import Transaction, TransactionTag
 from app.models.user import User
@@ -24,8 +26,20 @@ TABLES_IN_ORDER = (
     "debts",
     "transactions",
     "transaction_tags",
+    "exchange_rates",
+    "settings",
 )
-SEQUENCE_TABLES = ("users", "sessions", "tags", "debts", "transactions")
+SEQUENCE_TABLES = ("users", "sessions", "tags", "debts", "transactions", "exchange_rates")
+_MODEL_MAP = {
+    "users": User,
+    "sessions": UserSession,
+    "tags": Tag,
+    "debts": Debt,
+    "transactions": Transaction,
+    "transaction_tags": TransactionTag,
+    "exchange_rates": ExchangeRate,
+    "settings": UserSetting,
+}
 
 
 @dataclass(frozen=True)
@@ -57,6 +71,9 @@ def _read_sqlite_snapshot(
     conn = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
+        existing_tables = {
+            str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
         data: dict[str, list[dict[str, object]]] = {}
 
         data["users"] = [
@@ -142,6 +159,36 @@ def _read_sqlite_snapshot(
             for r in conn.execute("SELECT transaction_id, tag_id FROM transaction_tags")
         ]
 
+        if "exchange_rates" in existing_tables:
+            data["exchange_rates"] = [
+                {
+                    "id": int(r["id"]),
+                    "user_id": int(r["user_id"]),
+                    "currency_code": str(r["currency_code"]),
+                    "rial_per_unit_x10000": int(r["rial_per_unit_x10000"]),
+                    "source": str(r["source"]),
+                    "updated_at": _parse_dt(r["updated_at"]),
+                }
+                for r in conn.execute(
+                    "SELECT id, user_id, currency_code, rial_per_unit_x10000, source, updated_at "
+                    "FROM exchange_rates"
+                )
+            ]
+        else:
+            data["exchange_rates"] = []
+
+        if "settings" in existing_tables:
+            data["settings"] = [
+                {
+                    "user_id": int(r["user_id"]),
+                    "display_currency": str(r["display_currency"]),
+                    "updated_at": _parse_dt(r["updated_at"]),
+                }
+                for r in conn.execute("SELECT user_id, display_currency, updated_at FROM settings")
+            ]
+        else:
+            data["settings"] = []
+
         sums = conn.execute(
             """
             SELECT
@@ -174,16 +221,8 @@ def _read_sqlite_snapshot(
 
 
 async def _collect_pg_report(session: AsyncSession) -> MigrationReport:
-    model_map = {
-        "users": User,
-        "sessions": UserSession,
-        "tags": Tag,
-        "debts": Debt,
-        "transactions": Transaction,
-        "transaction_tags": TransactionTag,
-    }
     row_counts: dict[str, int] = {}
-    for table_name, model in model_map.items():
+    for table_name, model in _MODEL_MAP.items():
         count = await session.scalar(select(func.count()).select_from(model))
         row_counts[table_name] = int(count or 0)
 
@@ -228,21 +267,12 @@ async def migrate_sqlite_to_postgres(
     """Copy all rows from SQLite to PostgreSQL and verify counts and Rial totals."""
     data, sqlite_report = _read_sqlite_snapshot(sqlite_path)
 
-    model_map = {
-        "users": User,
-        "sessions": UserSession,
-        "tags": Tag,
-        "debts": Debt,
-        "transactions": Transaction,
-        "transaction_tags": TransactionTag,
-    }
-
     async with AsyncSession(pg_engine) as session:
         if truncate:
             await session.execute(
                 text(
-                    "TRUNCATE TABLE transaction_tags, transactions, debts, tags, sessions, users "
-                    "RESTART IDENTITY CASCADE"
+                    "TRUNCATE TABLE transaction_tags, transactions, debts, tags, "
+                    "exchange_rates, settings, sessions, users RESTART IDENTITY CASCADE"
                 )
             )
             await session.commit()
@@ -257,7 +287,7 @@ async def migrate_sqlite_to_postgres(
         for table_name in TABLES_IN_ORDER:
             rows = data[table_name]
             if rows:
-                await session.execute(insert(model_map[table_name]), rows)
+                await session.execute(insert(_MODEL_MAP[table_name]), rows)
 
         for table_name in SEQUENCE_TABLES:
             await session.execute(
