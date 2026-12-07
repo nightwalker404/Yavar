@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     session_cookie_name: str = "yavar_session"
     session_ttl_days: int = 30
+    allow_registration: bool = True
     rate_limit_max_attempts: int = 5
     rate_limit_window_seconds: int = 600
     csrf_header_name: str = "X-Requested-With"

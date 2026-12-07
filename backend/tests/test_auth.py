@@ -218,3 +218,78 @@ def test_production_cookie_secure_and_static_serving(tmp_path: Path, monkeypatch
             assert missing_api.status_code == 404
     finally:
         get_settings.cache_clear()
+
+
+def test_register_seeds_starter_tags_logs_in_and_rejects_duplicates(
+    client: TestClient,
+) -> None:
+    # Reject invalid username with whitespace
+    bad_user = client.post(
+        "/auth/register",
+        headers=CSRF_HEADERS,
+        json={"username": "bad name", "password": "secret-password"},
+    )
+    assert bad_user.status_code == 422
+
+    # Valid registration succeeds, sets session cookie, and seeds starter tags
+    reg_res = client.post(
+        "/auth/register",
+        headers=CSRF_HEADERS,
+        json={"username": "sara_new", "password": "secret-password"},
+    )
+    assert reg_res.status_code == 201
+    user_payload = reg_res.json()["user"]
+    assert user_payload["username"] == "sara_new"
+    assert "yavar_session=" in reg_res.headers.get("set-cookie", "")
+
+    me_res = client.get("/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.json() == user_payload
+
+    tags_res = client.get("/tags")
+    assert tags_res.status_code == 200
+    assert len(tags_res.json()) == 5
+
+    # Duplicate (case-insensitive) username rejected with 409
+    dup_res = client.post(
+        "/auth/register",
+        headers=CSRF_HEADERS,
+        json={"username": "SARA_NEW", "password": "another-password"},
+    )
+    assert dup_res.status_code == 409
+
+
+def test_register_respects_disabled_setting_and_rate_limit(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    get_settings.cache_clear()
+    base_settings = get_settings()
+    monkeypatch.setattr(
+        "app.routes.auth.get_settings",
+        lambda: base_settings.model_copy(update={"allow_registration": False}),
+    )
+    disabled_res = client.post(
+        "/auth/register",
+        headers=CSRF_HEADERS,
+        json={"username": "new_person", "password": "password-123"},
+    )
+    assert disabled_res.status_code == 403
+
+    monkeypatch.undo()
+    # 5 attempts hit limit -> 6th returns 429
+    for idx in range(5):
+        res = client.post(
+            "/auth/register",
+            headers=CSRF_HEADERS,
+            json={"username": f"user_{idx}", "password": "password-123"},
+        )
+        assert res.status_code == 201
+
+    limited = client.post(
+        "/auth/register",
+        headers=CSRF_HEADERS,
+        json={"username": "user_5", "password": "password-123"},
+    )
+    assert limited.status_code == 429
+    assert "Retry-After" in limited.headers
