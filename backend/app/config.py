@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     fx_wallex_markets_url: str = "https://api.wallex.ir/v1/markets"
     fx_http_timeout_seconds: float = 10.0
 
+    ai_http_timeout_seconds: float = 45.0
+    ai_default_model: str = "gpt-4o-mini"
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
